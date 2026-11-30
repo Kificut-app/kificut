@@ -148,14 +148,23 @@ function useStream(constraints: MediaStreamConstraints | null, onDevices: () => 
   return { stream, error }
 }
 
-function useLevel(stream: MediaStream | null): number {
-  const [level, setLevel] = useState(0)
+/**
+ * Microphone level meter. It moves the bar itself on every animation frame instead of through React
+ * state, so the dialog does not render 60 times a second while a microphone is on.
+ */
+function LevelBar({ stream }: { stream: MediaStream | null }) {
+  const bar = useRef<HTMLSpanElement>(null)
   useEffect(() => {
-    const track = stream?.getAudioTracks()[0]
-    if (!stream || !track) {
-      setLevel(0)
-      return
+    const el = bar.current
+    if (!el) return
+    const show = (level: number) => {
+      const db = level > 0 ? 20 * Math.log10(level) : -100
+      el.style.width = `${Math.max(0, Math.min(100, ((db + 60) / 60) * 100))}%`
+      el.classList.toggle('is-hot', db > -6)
     }
+    show(0)
+    const track = stream?.getAudioTracks()[0]
+    if (!stream || !track) return
     const context = new AudioContext()
     const analyser = context.createAnalyser()
     analyser.fftSize = 1024
@@ -168,7 +177,7 @@ function useLevel(stream: MediaStream | null): number {
       let max = 0
       for (const v of data) max = Math.max(max, Math.abs(v))
       peak = Math.max(max, peak * 0.9)
-      setLevel(peak)
+      show(peak)
       frame = requestAnimationFrame(tick)
     }
     frame = requestAnimationFrame(tick)
@@ -177,15 +186,9 @@ function useLevel(stream: MediaStream | null): number {
       void context.close()
     }
   }, [stream])
-  return level
-}
-
-function LevelBar({ level }: { level: number }) {
-  const db = level > 0 ? 20 * Math.log10(level) : -100
-  const percent = Math.max(0, Math.min(100, ((db + 60) / 60) * 100))
   return (
     <div className="record__level" aria-label="Microphone level">
-      <span style={{ width: `${percent}%` }} className={db > -6 ? 'is-hot' : ''} />
+      <span ref={bar} />
     </div>
   )
 }
@@ -316,7 +319,6 @@ export function RecordDialog() {
         : null,
     refreshDevices
   )
-  const level = useLevel(micId ? micStream.stream : null)
 
   useEffect(() => {
     if (preview.current) preview.current.srcObject = cameraStream.stream
@@ -557,7 +559,7 @@ export function RecordDialog() {
               ]}
             />
           </div>
-          {micId ? <LevelBar level={level} /> : null}
+          {micId ? <LevelBar stream={micStream.stream} /> : null}
           {micId ? (
             <div className="record__row">
               <span>Reduce background noise</span>

@@ -20,18 +20,24 @@ export function Modal({
   className?: string
 }) {
   const panelRef = useRef<HTMLDivElement>(null)
+  const closeRef = useRef(onClose)
+  useLayoutEffect(() => {
+    closeRef.current = onClose
+  })
 
+  // Dialogs pass a new onClose on every render. Focusing the panel again each time took the focus
+  // away from an open dropdown, which closes it, so the panel is focused once, when it opens.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation()
-        onClose()
+        closeRef.current()
       }
     }
     window.addEventListener('keydown', onKey, true)
     panelRef.current?.focus()
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [onClose])
+  }, [])
 
   return createPortal(
     <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
