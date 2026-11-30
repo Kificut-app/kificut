@@ -1,6 +1,9 @@
 import { EXPORT_FORMATS } from './export-formats'
 import { KOKORO_VOICES, LOCAL_MODELS } from './models'
 import { EFFECTS, MASK_SHAPES, type EffectParam } from './effects'
+import { BUILTIN_TRANSITIONS, MAX_TRANSITION_DURATION } from './transitions'
+import { BUILTIN_SOUNDS } from './sounds'
+import { PACKS } from './packs'
 
 /*
  * Tools that AI assistants (through the Claude connector, or any MCP client) can call to edit in
@@ -420,6 +423,68 @@ export const AI_TOOLS: ToolDefinition[] = [
     { ...WRITE, destructiveHint: true }
   ),
   tool(
+    'list_transitions',
+    'List transitions',
+    "List the transitions that can go between clips: Kificut's own and, when the user installed it, the GL Transitions library, with each one's settings.",
+    {},
+    [],
+    READ
+  ),
+  tool(
+    'set_transition',
+    'Set transition',
+    `Put a transition on a clip edge, change it, or remove it. edge "in" is the start of the clip: if another clip on the same track ends exactly there, the transition runs between them, centered on the cut; otherwise the clip comes in from what is below. edge "out" is the end. Built-in types: ${BUILTIN_TRANSITIONS.map((t) => t.id).join(', ')}. Library types look like gl:CrossWarp (see list_transitions).`,
+    {
+      clip_id: string('Visual clip id from get_project.'),
+      edge: { type: 'string', enum: ['in', 'out'] },
+      type: string('Transition type id. Leave out to keep the current one.'),
+      duration: {
+        type: 'number',
+        minimum: 0.1,
+        maximum: MAX_TRANSITION_DURATION,
+        description: 'Seconds. Default 1. Shortened to what the clips allow.'
+      },
+      params: {
+        type: 'object',
+        description:
+          'Settings from list_transitions, such as {"direction": [1, 0]} or {"softness": 0.2}. Numbers, booleans or lists of numbers.'
+      },
+      remove: { type: 'boolean', description: 'Remove the transition on that edge.' }
+    },
+    ['clip_id', 'edge']
+  ),
+  tool(
+    'list_sound_effects',
+    'List sound effects',
+    "List sound effects to add to the timeline: Kificut's own (whooshes, risers, impacts, interface and game sounds), the UI SFX library when installed, and the user's own sounds.",
+    {
+      style: string(
+        'For UI SFX, list the sounds of this style only, such as "Glass". Without it only the styles are listed.'
+      )
+    },
+    [],
+    READ
+  ),
+  tool(
+    'add_sound_effect',
+    'Add sound effect',
+    `Add a sound effect at a timeline time, on a free audio track unless one is given. Kificut's own sounds: ${BUILTIN_SOUNDS.map((s) => s.id).join(', ')}. UI SFX ids look like uisfx/glass/success, and the user's own sounds are given by path (see list_sound_effects). A whoosh usually ends right on a cut.`,
+    {
+      sound_id: string("Sound id, or the path of one of the user's own sounds."),
+      time: seconds('Timeline time where the sound starts.'),
+      track: string('Audio track name, such as A2.')
+    },
+    ['sound_id', 'time']
+  ),
+  tool(
+    'install_library',
+    'Install library',
+    `Download an optional library: ${PACKS.map((p) => `${p.id} (${p.name}, ${p.contents}, ${Math.round(p.size / 1e6)} MB)`).join('; ')}. Only install what the user asked for or agreed to.`,
+    { library_id: { type: 'string', enum: PACKS.map((p) => p.id) } },
+    ['library_id'],
+    DOWNLOAD
+  ),
+  tool(
     'add_marker',
     'Add marker',
     'Add a marker on the timeline ruler, for example to flag a moment for the user.',
@@ -661,6 +726,8 @@ export const AI_INSTRUCTIONS = `Kificut is a video editor running on the user's 
 A typical flow: get_project; list_media_files and import_media to bring in footage; inspect_media (frames) and analyze_media (scene changes, silences) to understand it; add_clips, add_text and update_clip to edit; view_frame to check how it looks; save_project; then export_video and get_export_status.
 
 Some tools use AI models that run on this computer: generate_voiceover (Kokoro, or Chatterbox Turbo for the user's own voices from list_voices), transcribe_media and add_captions (Whisper; they can also translate speech into English), find_shots to search footage by what it shows (CLIP), reduce_noise to clean up speech (RNNoise), and remove_background for pictures and people in video (ORMBG, MODNet). The models are not part of Kificut until someone installs them. If one is missing, list_ai_models shows the options and sizes; install_ai_model downloads it once the user agrees. Background removal for video takes a while, so warn the user before running it on long clips.
+
+Transitions (set_transition) go on clip edges; a cut between two clips on the same track gets one transition. Sound effects (add_sound_effect) go on audio tracks; a whoosh that ends on a cut pairs well with a transition there. Two optional libraries add more of both (install_library), once the user agrees.
 
 generate_media makes video scenes and pictures with a service the user set up (Google, fal.ai or ComfyUI). Google and fal.ai charge the user: always get the cost first (call without confirmed), tell the user, and only call again with confirmed: true once they agree.
 

@@ -14,7 +14,7 @@ export interface DownloadTarget {
   size: number
   /** Hex digest to compare against, and how to compute it. */
   digest: string
-  kind: 'sha256' | 'git-blob'
+  kind: 'sha256' | 'sha512' | 'git-blob'
 }
 
 export type FetchLike = (
@@ -67,7 +67,7 @@ export async function retrying<T>(work: () => Promise<T>, signal: AbortSignal, d
 }
 
 export function startHash(target: Pick<DownloadTarget, 'kind' | 'size'>): Hash {
-  const hash = createHash(target.kind === 'sha256' ? 'sha256' : 'sha1')
+  const hash = createHash(target.kind === 'git-blob' ? 'sha1' : target.kind)
   if (target.kind === 'git-blob') hash.update(`blob ${target.size}\0`)
   return hash
 }

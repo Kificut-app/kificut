@@ -11,6 +11,47 @@ import { onFontLoaded, rasterizeText } from './text'
 import { clipLayer } from './layers'
 import { layerFx } from './fx'
 import { clipShake, temperatureGains } from '@shared/effects'
+import {
+  neededSpan,
+  ownSpan,
+  resolveTransitions,
+  transitionProgress,
+  withoutTransitionFades,
+  type ResolvedTransition
+} from '@shared/transitions'
+import { DISSOLVE_SHADER, transitionShader } from '../store/library'
+import { shaderValues } from './transition-gl'
+import type { DrawLayer } from './compositor'
+
+/** Where each clip is drawn on its own and where its picture is needed, for one project state. */
+interface TransitionModel {
+  transitions: ResolvedTransition[]
+  byTrack: Map<string, ResolvedTransition[]>
+  own: Map<string, [number, number]>
+  needed: Map<string, [number, number]>
+  /** Clips with the fades their transitions replace taken out. */
+  clips: Map<string, Clip>
+}
+
+function buildTransitionModel(project: Project): TransitionModel {
+  const transitions = resolveTransitions(project)
+  const byTrack = new Map<string, ResolvedTransition[]>()
+  const own = new Map<string, [number, number]>()
+  const needed = new Map<string, [number, number]>()
+  const clips = new Map<string, Clip>()
+  for (const t of transitions) {
+    const list = byTrack.get(t.trackId)
+    if (list) list.push(t)
+    else byTrack.set(t.trackId, [t])
+    for (const clip of [t.from, t.to]) {
+      if (!clip || own.has(clip.id)) continue
+      own.set(clip.id, ownSpan(clip, transitions))
+      needed.set(clip.id, neededSpan(clip, transitions))
+      clips.set(clip.id, withoutTransitionFades(clip, transitions))
+    }
+  }
+  return { transitions, byTrack, own, needed, clips }
+}
 
 interface MediaEntry {
   kind: 'video' | 'audio' | 'image'
@@ -50,6 +91,7 @@ class Player {
   private ownPlayhead = -1
   private textKeys = new Map<string, string>()
   private mediaIndex = new WeakMap<Project, Map<string, MediaItem>>()
+  private transitionModels = new WeakMap<Project, TransitionModel>()
   private unsubscribe: (() => void) | null = null
   error: string | null = null
 
@@ -237,6 +279,20 @@ class Player {
     return map
   }
 
+  private transitionModel(project: Project): TransitionModel {
+    let model = this.transitionModels.get(project)
+    if (!model) {
+      model = buildTransitionModel(project)
+      this.transitionModels.set(project, model)
+    }
+    return model
+  }
+
+  /** The time range a clip's picture is needed in, including its transitions. */
+  private neededRange(project: Project, clip: Clip): [number, number] {
+    return this.transitionModel(project).needed.get(clip.id) ?? [clip.start, clip.start + clip.duration]
+  }
+
   private tick = (): void => {
     this.raf = requestAnimationFrame(this.tick)
     const state = useEditor.getState()
@@ -367,8 +423,10 @@ class Player {
       if (clip.kind === 'text' || clip.kind === 'solid' || !clip.mediaId) continue
       const track = tracks.get(clip.trackId)
       if (!track || (clip.kind === 'audio' ? track.muted : track.hidden)) continue
-      const end = clip.start + clip.duration
-      if (end < t - 0.25 || clip.start > t + lookahead) continue
+      // Transitions show a clip's picture a little before it starts or after it ends.
+      const [start, end] =
+        clip.kind === 'audio' ? [clip.start, clip.start + clip.duration] : this.neededRange(project, clip)
+      if (end < t - 0.25 || start > t + lookahead) continue
       const item = media.get(clip.mediaId)
       if (!item || state.offline[item.id]) continue
 
@@ -377,10 +435,14 @@ class Player {
       if (entry.kind === 'image') continue
 
       const el = entry.el as HTMLMediaElement
-      const active = t >= clip.start && t < end
-      const target = clamp(sourceTime(clip, t), 0, Math.max(0, item.duration - 0.001))
+      const active = t >= start && t < end
+      const raw = sourceTime(clip, t)
+      const last = Math.max(0, item.duration - 0.001)
+      const target = clamp(raw, 0, last)
+      // Past either end of the source, the picture holds still.
+      const held = raw < 0 || raw > last
 
-      if (active && forward) {
+      if (active && forward && !held) {
         const rate = clip.speed * this.rate
         if (el.playbackRate !== rate) el.playbackRate = rate
         if (el.paused) {
@@ -391,14 +453,14 @@ class Player {
         }
       } else {
         if (!el.paused) el.pause()
-        const want = active ? target : clip.start > t ? clip.inPoint : null
+        const want = active ? target : start > t ? clamp(sourceTime(clip, start), 0, last) : null
         if (want !== null && !el.seeking && Math.abs(el.currentTime - want) > 0.5 / fps) {
           el.currentTime = want
         }
       }
 
       if (entry.gain && this.audio) {
-        const level = active && forward ? clip.volume * fadeFactor(clip, t) : 0
+        const level = active && forward && !held ? clip.volume * fadeFactor(clip, t) : 0
         entry.gain.gain.setTargetAtTime(level, this.audio.currentTime, 0.012)
       }
     }
@@ -431,9 +493,11 @@ class Player {
 
   private settled(project: Project, t: number): boolean {
     const fps = project.settings.fps
+    const media = this.mediaMap(project)
     for (const clip of project.clips) {
       if (clip.kind !== 'video' && clip.kind !== 'image') continue
-      if (t < clip.start || t >= clip.start + clip.duration) continue
+      const [start, end] = this.neededRange(project, clip)
+      if (t < start || t >= end) continue
       const track = project.tracks.find((tr) => tr.id === clip.trackId)
       if (!track || track.hidden || (clip.mediaId && useEditor.getState().offline[clip.mediaId])) continue
       const entry = this.entries.get(clip.id)
@@ -441,7 +505,9 @@ class Player {
       if (entry.kind !== 'video') continue
       const video = entry.el as HTMLVideoElement
       if (video.readyState < 2 || video.seeking) return false
-      if (Math.abs(video.currentTime - sourceTime(clip, t)) > 1.5 / fps) return false
+      const duration = (clip.mediaId ? media.get(clip.mediaId)?.duration : undefined) ?? video.duration
+      const want = clamp(sourceTime(clip, t), 0, Math.max(0, duration - 0.001))
+      if (Math.abs(video.currentTime - want) > 1.5 / fps) return false
     }
     return true
   }
@@ -455,18 +521,45 @@ class Player {
     compositor.begin(background)
 
     const media = this.mediaMap(project)
+    const model = this.transitionModel(project)
+    const item = (clip: Clip) => (clip.mediaId ? media.get(clip.mediaId) : undefined)
     for (const track of project.tracks) {
       if (track.kind !== 'video' || track.hidden) continue
       for (const clip of project.clips) {
         if (clip.trackId !== track.id || clip.kind === 'audio') continue
-        if (t < clip.start || t >= clip.start + clip.duration) continue
-        this.drawClip(project, clip, t, clip.mediaId ? media.get(clip.mediaId) : undefined)
+        const [start, end] = model.own.get(clip.id) ?? [clip.start, clip.start + clip.duration]
+        if (t < start || t >= end) continue
+        const layer = this.layerFor(project, model.clips.get(clip.id) ?? clip, t, item(clip), false)
+        if (layer) compositor.draw(layer)
+      }
+      for (const transition of model.byTrack.get(track.id) ?? []) {
+        if (t < transition.start || t >= transition.end) continue
+        const { from, to } = transition
+        const shader = transitionShader(transition.transition.type) ?? DISSOLVE_SHADER
+        compositor.drawTransition({
+          shader,
+          fallback: DISSOLVE_SHADER,
+          values: shaderValues(shader, transition.transition.params),
+          progress: transitionProgress(transition, t),
+          from: from ? this.layerFor(project, from, t, item(from), true) : null,
+          to: to ? this.layerFor(project, to, t, item(to), true) : null
+        })
       }
     }
     compositor.end()
   }
 
-  private drawClip(project: Project, clip: Clip, t: number, item: MediaItem | undefined): void {
+  /**
+   * How a clip is drawn at a time. In a transition its fades are left out (the transition replaces
+   * them) and it may be drawn before its start or after its end.
+   */
+  private layerFor(
+    project: Project,
+    clip: Clip,
+    t: number,
+    item: MediaItem | undefined,
+    inTransition: boolean
+  ): DrawLayer | null {
     const compositor = this.compositor!
     let key = clip.id
     let source: TexImageSource | null = null
@@ -475,7 +568,7 @@ class Player {
 
     if (clip.kind === 'video') {
       const entry = this.entries.get(clip.id)
-      if (!entry) return
+      if (!entry) return null
       const video = entry.el as HTMLVideoElement
       if (video.readyState >= 2) {
         source = video
@@ -483,7 +576,7 @@ class Player {
       }
     } else if (clip.kind === 'image') {
       const entry = this.entries.get(clip.id)
-      if (!entry || !entry.loaded) return
+      if (!entry || !entry.loaded) return null
       source = entry.el as HTMLImageElement
       upload = !compositor.hasTexture(key) || entry.uploaded !== entry.src
       entry.uploaded = entry.src
@@ -496,7 +589,7 @@ class Player {
     } else if (clip.kind === 'solid') {
       solid = hexToRgb(clip.solidColor ?? '#000000')
     } else {
-      return
+      return null
     }
 
     const [sx, sy] = clipShake(clip, t - clip.start)
@@ -516,7 +609,7 @@ class Player {
     if (tr.flipV) [v0, v1] = [1 - v0, 1 - v1]
     const graded = clip.kind === 'video' || clip.kind === 'image'
 
-    compositor.draw({
+    return {
       key,
       source,
       upload,
@@ -527,9 +620,9 @@ class Player {
       uv: [u0, v0, u1, v1],
       color: graded ? clip.color : NEUTRAL,
       gain: graded ? temperatureGains(clip.color.temperature ?? 0, clip.color.tint ?? 0) : NO_GAIN,
-      opacity: tr.opacity * fadeFactor(clip, t),
+      opacity: tr.opacity * (inTransition ? 1 : fadeFactor(clip, t)),
       fx: built?.fx
-    })
+    }
   }
 }
 

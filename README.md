@@ -24,6 +24,8 @@ Kificut is a multi-track editor built on Electron and FFmpeg. The preview is dra
 - Brightness, contrast, saturation, gamma, temperature and tint
 - Shapes: cut any clip to a rectangle with rounded corners, an oval, a circle, a heart, a star, a triangle, a diamond or a hexagon, with a soft edge, a border and a drop shadow
 - Effects you can stack and reorder: blur, sharpen, pixelate, glow, vignette, film grain, RGB split, camera shake, black and white, sepia, invert, hue shift and chroma key for green and blue screens
+- Transitions you drag onto a cut: 17 built in, from cross dissolve, wipes and whip pans to glitch and light leaks, plus 337 more from GL Transitions as an optional download
+- Sound effects you drag onto the timeline: whooshes, risers, impacts and interface sounds built in, 936 more as an optional download, and your own
 - Titles in any installed font with outlines, background boxes and drop shadows
 - Fade in and out on any clip, per clip volume in dB, speed from 10% to 1600% with pitch kept
 - Stereo output meter
@@ -108,6 +110,20 @@ Select a clip and open **Shape**, **Border and Shadow** or **Effects** in the in
 | Keying           | Chroma Key, with spill removal, for green and blue screens. Pick the screen's color |
 
 Clips with a shape or effects show **fx** on the timeline. Assistants can set all of this too, through `update_clip`.
+
+## Transitions and sound effects
+
+**Transitions** are in the Transitions tab of the media panel. Drag one onto the line between two clips on the same track, or select a clip and click a transition to put it on the nearer end of that clip. Between two clips the transition runs centered on the cut, using frames past the end of the first clip and before the start of the second (or holding the last and first frame when the footage has no more). On a clip with nothing next to it, it brings the clip in from, or takes it out to, whatever is below. Click the marker on the timeline to change the type, the length and its settings in the inspector, or press Delete to remove it.
+
+The built-in transitions are Cross Dissolve, Dip to Black, Flash, Blur, Wipe, Push, Slide, Split, Whip Pan, Zoom In, Spin, Circle, Clock Wipe, Pixelate, Glitch, Light Leak and Ripple. **GL Transitions** adds 337 more, such as page curls, cube rotations and liquid effects: download it from the bottom of the Transitions tab (3.7 MB, MIT license, from [gl-transitions.com](https://gl-transitions.com)). Every transition runs the same shader in the preview and in the export.
+
+**Sound effects** are in the Sounds tab. Press play to listen, drag one onto the timeline or click + to add it at the playhead; it goes on a free audio track, so it never covers other sound. A whoosh that ends on a cut goes well with a transition there.
+
+- Kificut's own sounds (whooshes, swishes, risers, impacts, booms and interface and game sounds) are synthesized on your computer when you first use them, so they add nothing to the download.
+- **UI SFX** adds 936 interface sounds (clicks, toggles, pops, swipes, notifications, success and error sounds) in 12 styles, for tutorials and app demos: download it from the bottom of the Sounds tab (7.9 MB, sounds in the public domain under CC0, from [uisfx.com](https://uisfx.com)).
+- **My Sounds** holds your own: **Add Sounds** copies files into it.
+
+Sounds you use are kept in `Documents/Kificut/Sounds`, so projects find them again. Both libraries come from the npm registry, pinned to one version and checked against the checksum it publishes, and can be removed again. Assistants can add transitions and sound effects too, and install the libraries when you agree.
 
 ## Generate scenes and pictures
 
@@ -286,4 +302,4 @@ Bug reports, ideas and pull requests are all welcome. [CONTRIBUTING.md](CONTRIBU
 
 Kificut is released under the [MIT license](LICENSE).
 
-Recordings are written with [Mediabunny](https://github.com/Vanilagy/mediabunny), used unmodified under the Mozilla Public License 2.0; its license is included with the app. The installers include FFmpeg and FFprobe builds published by the `ffmpeg-static` project. They run as separate programs and are distributed under their own license (GPL, since the builds include x264 and x265); a copy is included with the app and the source is available from [ffmpeg.org](https://ffmpeg.org). The Inter typeface is used under the SIL Open Font License.
+Recordings are written with [Mediabunny](https://github.com/Vanilagy/mediabunny), used unmodified under the Mozilla Public License 2.0; its license is included with the app. The built-in sound effects are synthesized with [@clipkit/sfx](https://github.com/clipkit-video/clipkit), used unmodified under the Apache License 2.0; its license is included with the app. The optional GL Transitions (MIT, two transitions BSD) and UI SFX (CC0 sounds, MIT code) libraries are downloaded only when you ask for them. The installers include FFmpeg and FFprobe builds published by the `ffmpeg-static` project. They run as separate programs and are distributed under their own license (GPL, since the builds include x264 and x265); a copy is included with the app and the source is available from [ffmpeg.org](https://ffmpeg.org). The Inter typeface is used under the SIL Open Font License.

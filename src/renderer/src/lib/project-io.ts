@@ -13,6 +13,7 @@ import {
   normalizeShadow,
   type Effect
 } from '@shared/effects'
+import { normalizeTransition } from '@shared/transitions'
 import {
   createTrack,
   defaultColor,
@@ -40,9 +41,18 @@ function bool(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback
 }
 
-/** Effects, shape, border and shadow, only set when present so older projects stay unchanged. */
-function clipFx(c: Loose<Clip>): Pick<Clip, 'mask' | 'border' | 'shadow' | 'effects'> {
-  const out: Pick<Clip, 'mask' | 'border' | 'shadow' | 'effects'> = {}
+/**
+ * Effects, shape, border, shadow and transitions, only set when present so older projects stay
+ * unchanged.
+ */
+function clipFx(
+  c: Loose<Clip>
+): Pick<Clip, 'mask' | 'border' | 'shadow' | 'effects' | 'transitionIn' | 'transitionOut'> {
+  const out: Pick<Clip, 'mask' | 'border' | 'shadow' | 'effects' | 'transitionIn' | 'transitionOut'> = {}
+  const transitionIn = normalizeTransition(c.transitionIn)
+  const transitionOut = normalizeTransition(c.transitionOut)
+  if (transitionIn) out.transitionIn = transitionIn
+  if (transitionOut) out.transitionOut = transitionOut
   const mask = normalizeMask(c.mask)
   const border = normalizeBorder(c.border)
   const shadow = normalizeShadow(c.shadow)
@@ -88,7 +98,8 @@ export function parseProjectFile(data: unknown): Project {
     videoCodec: typeof m.videoCodec === 'string' ? m.videoCodec : null,
     audioCodec: typeof m.audioCodec === 'string' ? m.audioCodec : null,
     container: str(m.container, ''),
-    size: num(m.size, 0)
+    size: num(m.size, 0),
+    ...(m.alpha === true ? { alpha: true } : {})
   }))
 
   const tracks: Track[] = (Array.isArray(raw.tracks) ? raw.tracks : []).map((t: Loose<Track>, i: number) => ({

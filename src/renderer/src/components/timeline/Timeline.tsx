@@ -2,14 +2,19 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Eye, EyeOff, Lock, LockOpen, Volume2, VolumeX } from 'lucide-react'
 import { snapToFrame } from '@shared/time'
 import type { Clip, MediaItem, Project, Track } from '@shared/types'
+import { nearestEdge, resolveTransitions, type ResolvedTransition } from '@shared/transitions'
 import {
   beginGesture,
   clearSelection,
   endGesture,
   select,
+  selectTransition,
   updateGesture,
   useEditor
 } from '../../store/editor'
+import { dropTransition, removeTransition } from '../../store/transitions'
+import { transitionName } from '../../store/library'
+import { placeSound } from '../../store/sounds'
 import {
   addSolidClip,
   addTextClip,
@@ -98,7 +103,12 @@ interface DropPreview {
   trackId: string | null
   start: number
   duration: number
+  /** For a transition: the cut or clip edge it would land on. */
+  edge?: number
 }
+
+/** How close to a cut, in pixels, a dragged transition snaps to it. */
+const TRANSITION_SNAP_PX = 48
 
 /** AI actions for a clip: captions, noise reduction and background removal. */
 function aiMenuItems(clip: Clip, count: number): MenuEntry[] {
@@ -148,6 +158,13 @@ export function Timeline() {
     [project.media]
   )
   const selected = useMemo(() => new Set(selection), [selection])
+  const selectedTransition = useEditor((s) => s.selectedTransition)
+  const transitions = useMemo(() => {
+    const byTrack = new Map<string, ResolvedTransition[]>()
+    for (const t of resolveTransitions(project))
+      byTrack.set(t.trackId, [...(byTrack.get(t.trackId) ?? []), t])
+    return byTrack
+  }, [project])
   const duration = projectDuration(project)
   const contentWidth = Math.max(view.width, (duration + Math.max(20, (view.width / zoom) * 0.6)) * zoom)
   const contentHeight = RULER_HEIGHT + tracks.reduce((sum, t) => sum + trackHeight(t), 0) + 72
@@ -557,11 +574,17 @@ export function Timeline() {
       start = snapValue(start, snapPoints(project, new Set(), state.playhead), SNAP_PX / zoom).value
     start = snapToFrame(start, project.settings.fps)
     const track = trackAt(e.clientY)
+    if (activeDrag?.type === 'transition') {
+      if (track?.kind !== 'video') return { trackId: null, start, duration: 0 }
+      const edge = nearestEdge(project, track.id, timeAt(e.clientX), TRANSITION_SNAP_PX / zoom)
+      return { trackId: edge ? track.id : null, start, duration: 0, edge: edge?.at }
+    }
     let length = 5
     if (activeDrag?.type === 'media') {
       const item = mediaById.get(activeDrag.mediaId)
       if (item && item.kind !== 'image') length = item.duration
     }
+    if (activeDrag?.type === 'sound') length = activeDrag.duration ?? 1
     return { trackId: track?.id ?? null, start, duration: length }
   }
 
@@ -570,7 +593,16 @@ export function Timeline() {
     e.preventDefault()
     e.dataTransfer.dropEffect = 'copy'
     const next = dropTarget(e)
-    setDrop((prev) => (prev && prev.trackId === next.trackId && prev.start === next.start ? prev : next))
+    if (activeDrag?.type === 'transition' && next.edge === undefined) {
+      e.dataTransfer.dropEffect = 'none'
+      setDrop(null)
+      return
+    }
+    setDrop((prev) =>
+      prev && prev.trackId === next.trackId && prev.start === next.start && prev.edge === next.edge
+        ? prev
+        : next
+    )
   }
 
   const onDrop = async (e: React.DragEvent) => {
@@ -581,6 +613,20 @@ export function Timeline() {
     if (!payload && !hasFiles(e)) return
     e.preventDefault()
     const track = target.trackId ? project.tracks.find((t) => t.id === target.trackId) : undefined
+
+    if (payload?.type === 'transition') {
+      if (track?.kind === 'video') {
+        dropTransition(payload.transitionType, track.id, timeAt(e.clientX), TRANSITION_SNAP_PX / zoom)
+      }
+      return
+    }
+
+    if (payload?.type === 'sound') {
+      // Sounds go on audio tracks; dropped elsewhere they take the first free one.
+      const trackId = track?.kind === 'audio' ? track.id : track ? null : addTrack('audio')
+      void placeSound(payload.source, target.start, trackId)
+      return
+    }
 
     if (payload?.type === 'text' || payload?.type === 'solid') {
       const trackId = track?.kind === 'video' ? track.id : track ? undefined : addTrack('video')
@@ -667,11 +713,14 @@ export function Timeline() {
               >
                 <TrackHeader track={track} />
                 <div className="track-lane" onPointerDown={onLanePointerDown}>
-                  {drop && drop.trackId === track.id && (
+                  {drop && drop.trackId === track.id && drop.edge === undefined && (
                     <div
                       className="drop-ghost"
                       style={{ left: drop.start * zoom, width: Math.max(4, drop.duration * zoom) }}
                     />
+                  )}
+                  {drop && drop.trackId === track.id && drop.edge !== undefined && (
+                    <div className="transition-drop" style={{ left: drop.edge * zoom }} />
                   )}
                   {project.clips.map((clip) => {
                     if (clip.trackId !== track.id) return null
@@ -698,6 +747,17 @@ export function Timeline() {
                       />
                     )
                   })}
+                  {(transitions.get(track.id) ?? []).map((t) => (
+                    <TransitionChip
+                      key={t.key}
+                      transition={t}
+                      zoom={zoom}
+                      selected={
+                        selectedTransition?.clipId === t.owner.clipId &&
+                        selectedTransition.edge === t.owner.edge
+                      }
+                    />
+                  ))}
                 </div>
               </div>
             ))}
@@ -722,6 +782,45 @@ export function Timeline() {
         <AudioMeter />
       </div>
     </section>
+  )
+}
+
+/** A transition on the timeline, over the cut or clip edge it runs at. Click to edit it. */
+function TransitionChip({
+  transition,
+  zoom,
+  selected
+}: {
+  transition: ResolvedTransition
+  zoom: number
+  selected: boolean
+}) {
+  const width = Math.max(14, (transition.end - transition.start) * zoom)
+  const center = ((transition.start + transition.end) / 2) * zoom
+  const name = transitionName(transition.transition.type)
+  const { clipId, edge } = transition.owner
+  return (
+    <button
+      type="button"
+      className={cx('transition-chip', selected && 'is-selected')}
+      style={{ left: center - width / 2, width }}
+      data-tip={`${name}, ${transition.transition.duration.toFixed(2).replace(/\.?0+$/, '')} s`}
+      aria-label={`${name} transition`}
+      onPointerDown={(e) => {
+        e.stopPropagation()
+        selectTransition({ clipId, edge })
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        selectTransition({ clipId, edge })
+        openMenu(e, [{ label: 'Remove Transition', danger: true, run: () => removeTransition(clipId, edge) }])
+      }}
+    >
+      <svg viewBox="0 0 16 10" aria-hidden="true">
+        <path d="M1 1l7 4-7 4zM15 1L8 5l7 4z" />
+      </svg>
+    </button>
   )
 }
 

@@ -45,6 +45,9 @@ extraResources:
   # https://github.com/Vanilagy/mediabunny; Kificut uses it unmodified.
   - from: node_modules/mediabunny/LICENSE
     to: licenses/mediabunny.LICENSE
+  # @clipkit/sfx (Apache-2.0) synthesizes the built-in sound effects. Kificut uses it unmodified.
+  - from: node_modules/@clipkit/sfx/LICENSE
+    to: licenses/clipkit-sfx.LICENSE
   # The Claude Desktop connector, opened by Settings > Claude > Install in Claude Desktop.
   - from: connectors/claude/dist
     to: connectors

@@ -1,10 +1,17 @@
 import { create } from 'zustand'
 import { produce, type Draft } from 'immer'
 import type { AppSettings, Project, ProxyStatus } from '@shared/types'
+import type { TransitionEdge } from '@shared/transitions'
 import { withLinked } from '../lib/timeline'
 
 export type Tool = 'select' | 'razor'
 export type DialogId = 'export' | 'preferences' | 'shortcuts' | 'about' | 'ai' | 'record' | null
+
+/** A transition picked on the timeline: the clip that holds it and which edge. */
+export interface TransitionSelection {
+  clipId: string
+  edge: TransitionEdge
+}
 
 const MAX_HISTORY = 200
 const COALESCE_MS = 900
@@ -21,6 +28,7 @@ export interface EditorState {
   lastCoalesce: { key: string; time: number } | null
 
   selection: string[]
+  selectedTransition: TransitionSelection | null
   selectedMediaId: string | null
   playhead: number
   playing: boolean
@@ -46,6 +54,7 @@ export const useEditor = create<EditorState>(() => ({
   gestureBase: null,
   lastCoalesce: null,
   selection: [],
+  selectedTransition: null,
   selectedMediaId: null,
   playhead: 0,
   playing: false,
@@ -99,7 +108,8 @@ export function commit(recipe: (draft: Draft<Project>) => void, coalesceKey?: st
     past: coalesce ? state.past : [...state.past.slice(-(MAX_HISTORY - 1)), state.project],
     future: [],
     lastCoalesce: coalesceKey ? { key: coalesceKey, time: now } : null,
-    selection: pruneSelection(next, state.selection)
+    selection: pruneSelection(next, state.selection),
+    selectedTransition: pruneTransition(next, state.selectedTransition)
   })
 }
 
@@ -130,7 +140,8 @@ export function endGesture(cancel = false): void {
     past: [...state.past.slice(-(MAX_HISTORY - 1)), base],
     future: [],
     lastCoalesce: null,
-    selection: pruneSelection(state.project!, state.selection)
+    selection: pruneSelection(state.project!, state.selection),
+    selectedTransition: pruneTransition(state.project!, state.selectedTransition)
   })
 }
 
@@ -143,7 +154,8 @@ export function undo(): void {
     past: state.past.slice(0, -1),
     future: [state.project, ...state.future],
     lastCoalesce: null,
-    selection: pruneSelection(previous, state.selection)
+    selection: pruneSelection(previous, state.selection),
+    selectedTransition: pruneTransition(previous, state.selectedTransition)
   })
 }
 
@@ -156,8 +168,16 @@ export function redo(): void {
     past: [...state.past, state.project],
     future: state.future.slice(1),
     lastCoalesce: null,
-    selection: pruneSelection(next, state.selection)
+    selection: pruneSelection(next, state.selection),
+    selectedTransition: pruneTransition(next, state.selectedTransition)
   })
+}
+
+function pruneTransition(project: Project, selected: TransitionSelection | null): TransitionSelection | null {
+  if (!selected) return null
+  const clip = project.clips.find((c) => c.id === selected.clipId)
+  const transition = selected.edge === 'in' ? clip?.transitionIn : clip?.transitionOut
+  return transition ? selected : null
 }
 
 function pruneSelection(project: Project, selection: string[]): string[] {
@@ -178,6 +198,7 @@ export function loadProject(project: Project, filePath: string | null, unsaved =
     gestureBase: null,
     lastCoalesce: null,
     selection: [],
+    selectedTransition: null,
     selectedMediaId: null,
     playhead: 0,
     playing: false,
@@ -199,6 +220,7 @@ export function closeProject(): void {
     future: [],
     gestureBase: null,
     selection: [],
+    selectedTransition: null,
     selectedMediaId: null,
     playhead: 0,
     playing: false,
@@ -224,11 +246,15 @@ export function select(ids: string[], mode: SelectMode = 'replace'): void {
     expanded.forEach((id) => (allSelected ? current.delete(id) : current.add(id)))
     next = [...current]
   }
-  set({ selection: next, selectedMediaId: null })
+  set({ selection: next, selectedMediaId: null, selectedTransition: null })
 }
 
 export function clearSelection(): void {
-  if (get().selection.length) set({ selection: [] })
+  if (get().selection.length || get().selectedTransition) set({ selection: [], selectedTransition: null })
+}
+
+export function selectTransition(selected: TransitionSelection | null): void {
+  set({ selectedTransition: selected, selection: [], selectedMediaId: null })
 }
 
 export function seek(time: number): void {

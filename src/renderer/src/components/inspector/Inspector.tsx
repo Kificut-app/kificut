@@ -32,6 +32,7 @@ import { useAssistant } from '../../store/assistant'
 import { AssistantPanel } from '../assistant/AssistantPanel'
 import { Row, Section, SliderRow } from './parts'
 import { BorderShadowSection, EffectsSection, ShapeSection } from './EffectsSections'
+import { TransitionInspector } from './TransitionInspector'
 import {
   Button,
   ColorField,
@@ -47,10 +48,20 @@ import {
 export function Inspector() {
   const project = useEditor((s) => s.project!)
   const selection = useEditor((s) => s.selection)
+  const selectedTransition = useEditor((s) => s.selectedTransition)
   const tab = useUi((s) => s.rightTab)
   const assistantBusy = useAssistant((s) => s.busy)
 
   const content = useMemo(() => {
+    if (selectedTransition) {
+      return (
+        <TransitionInspector
+          key={`${selectedTransition.clipId}:${selectedTransition.edge}`}
+          project={project}
+          selected={selectedTransition}
+        />
+      )
+    }
     const clips = project.clips.filter((c) => selection.includes(c.id))
     if (clips.length === 0) return <ProjectInspector project={project} />
 
@@ -64,7 +75,7 @@ export function Inspector() {
       )
     }
     return <MultiInspector count={clips.length} />
-  }, [project, selection])
+  }, [project, selection, selectedTransition])
 
   return (
     <section className="panel inspector">

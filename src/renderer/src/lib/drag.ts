@@ -1,5 +1,11 @@
+import type { SoundSource } from '../store/sounds'
+
 export type DragPayload =
-  { type: 'media'; mediaId: string } | { type: 'text'; presetId: string } | { type: 'solid'; color: string }
+  | { type: 'media'; mediaId: string }
+  | { type: 'text'; presetId: string }
+  | { type: 'solid'; color: string }
+  | { type: 'transition'; transitionType: string }
+  | { type: 'sound'; source: SoundSource; duration: number | null }
 
 export const DRAG_MIME = 'application/x-kificut'
 

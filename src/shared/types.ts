@@ -1,4 +1,5 @@
 import type { ClipBorder, ClipMask, ClipShadow, Effect } from './effects'
+import type { ClipTransition } from './transitions'
 
 export type TrackKind = 'video' | 'audio'
 export type MediaKind = 'video' | 'audio' | 'image'
@@ -103,6 +104,10 @@ export interface Clip {
   shadow?: ClipShadow | null
   /** Applied in order, before the mask. */
   effects?: Effect[]
+  /** Transition at the start: from the clip before it on the track, or from what is below. */
+  transitionIn?: ClipTransition | null
+  /** Transition at the end, used when no clip directly after it has a transition of its own. */
+  transitionOut?: ClipTransition | null
 }
 
 export interface Track {

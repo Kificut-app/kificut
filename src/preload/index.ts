@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { IPC, type AiCall, type KificutApi, type MenuCommand } from '@shared/ipc'
+import { IPC, type AiCall, type KificutApi, type MenuCommand, type MixRequest } from '@shared/ipc'
 import type { ExportProgress } from '@shared/export-formats'
 import type { AiStatus, ProxyStatus } from '@shared/types'
 import type { ModelStatus } from '@shared/models'
@@ -8,6 +8,7 @@ import type { RecorderCommand, RecorderStatus, RecordingResult } from '@shared/r
 import type { AssistantEvent } from '@shared/assistant'
 import type { UpdateStatus } from '@shared/updates'
 import type { GenerationJob } from '@shared/generation'
+import type { PackStatus } from '@shared/packs'
 
 function subscribe<T extends unknown[]>(channel: string, callback: (...args: T) => void): () => void {
   const listener = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => callback(...(args as T))
@@ -53,6 +54,24 @@ const api: KificutApi = {
       ipcRenderer.invoke(IPC.mediaAnalyze, path, duration, hasVideo, hasAudio),
     decodeAudio: (path, sampleRate) => ipcRenderer.invoke(IPC.mediaDecodeAudio, path, sampleRate),
     saveGenerated: (name, data) => ipcRenderer.invoke(IPC.mediaSaveGenerated, name, data)
+  },
+
+  packs: {
+    list: () => ipcRenderer.invoke(IPC.packsList),
+    install: (id) => ipcRenderer.invoke(IPC.packsInstall, id),
+    cancel: (id) => ipcRenderer.invoke(IPC.packsCancel, id),
+    remove: (id) => ipcRenderer.invoke(IPC.packsRemove, id),
+    transitions: () => ipcRenderer.invoke(IPC.packsTransitions),
+    sounds: () => ipcRenderer.invoke(IPC.packsSounds),
+    onStatus: (callback) => subscribe<[PackStatus]>(IPC.packsStatus, callback)
+  },
+
+  sounds: {
+    saveBuiltin: (name, wav) => ipcRenderer.invoke(IPC.soundsSaveBuiltin, name, wav),
+    usePack: (id) => ipcRenderer.invoke(IPC.soundsUsePack, id),
+    mine: () => ipcRenderer.invoke(IPC.soundsMine),
+    addMine: () => ipcRenderer.invoke(IPC.soundsAddMine),
+    openMine: () => ipcRenderer.invoke(IPC.soundsOpenMine)
   },
 
   models: {
@@ -179,7 +198,9 @@ const api: KificutApi = {
       ipcRenderer.invoke(IPC.exportChoose, defaultName, extension, label),
     start: (request) => ipcRenderer.invoke(IPC.exportStart, request),
     cancel: () => ipcRenderer.invoke(IPC.exportCancel),
-    onProgress: (callback) => subscribe<[ExportProgress]>(IPC.exportProgress, callback)
+    onProgress: (callback) => subscribe<[ExportProgress]>(IPC.exportProgress, callback),
+    onMix: (callback) => subscribe<[MixRequest]>(IPC.exportMix, callback),
+    mixed: (id, result) => ipcRenderer.invoke(IPC.exportMixed, id, result)
   },
 
   settings: {

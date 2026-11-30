@@ -1,6 +1,8 @@
 import type { ColorAdjust } from '@shared/types'
 import type { Point } from '@shared/geometry'
+import type { TransitionParamValue } from '@shared/transitions'
 import { FxPipeline, type FxImage, type LayerFx, type Target } from './fx-gl'
+import { TransitionRunner, type TransitionShader } from './transition-gl'
 
 const VERTEX = `#version 300 es
 in vec2 a_pos;
@@ -54,12 +56,24 @@ export interface DrawLayer {
   fx?: LayerFx
 }
 
+/** Two clips (or one and nothing) mixed by a transition. */
+export interface TransitionJob {
+  shader: TransitionShader
+  /** Shader for when this one does not compile. */
+  fallback: TransitionShader
+  values: Record<string, TransitionParamValue>
+  progress: number
+  from: DrawLayer | null
+  to: DrawLayer | null
+}
+
 /** What the player needs from a preview renderer. */
 export interface LayerRenderer {
   readonly backend: 'webgl' | 'canvas'
   resize(pixelWidth: number, pixelHeight: number, projectWidth: number, projectHeight: number): void
   begin(background: string): void
   draw(layer: DrawLayer): void
+  drawTransition(job: TransitionJob): void
   hasTexture(key: string): boolean
   end(): void
   destroy(): void
@@ -99,6 +113,9 @@ export class Compositor implements LayerRenderer {
   private height = 0
   private data = new Float32Array(24)
   private fx: FxPipeline
+  private transitions: TransitionRunner | null = null
+  /** Where layers are drawn: the screen, or a texture while a transition draws its clips. */
+  private output: { framebuffer: WebGLFramebuffer | null; flip: number } = { framebuffer: null, flip: -1 }
 
   constructor(private canvas: HTMLCanvasElement) {
     const gl = canvas.getContext('webgl2', {
@@ -314,15 +331,65 @@ export class Compositor implements LayerRenderer {
     const done = this.fx.process(base, fx)
 
     gl.useProgram(this.program)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.output.framebuffer)
     gl.viewport(0, 0, this.canvas.width, this.canvas.height)
     gl.uniform2f(this.uniforms.u_resolution, this.width, this.height)
-    gl.uniform1f(this.uniforms.u_flip, -1)
+    gl.uniform1f(this.uniforms.u_flip, this.output.flip)
     gl.uniform1i(this.uniforms.u_solid, 0)
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, done.texture)
     this.quad(layer.corners, [0, 0, 1, 1], null, NO_GAIN, Math.min(1, layer.opacity))
     this.fx.release(done)
+  }
+
+  /**
+   * Draws both clips at full size into textures, as they would be on screen, then mixes them onto
+   * the screen with the transition's shader. The textures hold premultiplied color, so the mix
+   * blends with the tracks below like any other layer.
+   */
+  drawTransition(job: TransitionJob): void {
+    const gl = this.gl
+    const width = this.canvas.width
+    const height = this.canvas.height
+    const targets: Target[] = []
+    for (const layer of [job.from, job.to]) {
+      const target = this.fx.target(width, height)
+      targets.push(target)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
+      gl.viewport(0, 0, width, height)
+      gl.clearColor(0, 0, 0, 0)
+      gl.clear(gl.COLOR_BUFFER_BIT)
+      if (!layer) continue
+      this.output = { framebuffer: target.framebuffer, flip: 1 }
+      gl.useProgram(this.program)
+      gl.uniform2f(this.uniforms.u_resolution, this.width, this.height)
+      gl.uniform1f(this.uniforms.u_flip, 1)
+      this.draw(layer)
+    }
+    this.output = { framebuffer: null, flip: -1 }
+
+    this.transitions ??= new TransitionRunner(gl, job.fallback)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.viewport(0, 0, width, height)
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    this.transitions.draw({
+      shader: job.shader,
+      values: job.values,
+      from: targets[0].texture,
+      to: targets[1].texture,
+      progress: job.progress,
+      width,
+      height,
+      straight: false,
+      flip: false
+    })
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    for (const target of targets) this.fx.release(target)
+
+    gl.useProgram(this.program)
+    gl.uniform2f(this.uniforms.u_resolution, this.width, this.height)
+    gl.uniform1f(this.uniforms.u_flip, -1)
+    gl.activeTexture(gl.TEXTURE0)
   }
 
   hasTexture(key: string): boolean {
@@ -341,6 +408,7 @@ export class Compositor implements LayerRenderer {
   }
 
   destroy(): void {
+    this.transitions?.destroy()
     this.fx.destroy()
     for (const entry of this.textures.values()) this.gl.deleteTexture(entry.texture)
     this.textures.clear()

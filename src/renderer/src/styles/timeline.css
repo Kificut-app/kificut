@@ -521,3 +521,63 @@
   width: 100%;
   height: 100%;
 }
+
+/* Transitions: a chip over the cut or clip edge, and the marker while one is dragged in */
+
+.transition-chip {
+  position: absolute;
+  top: 50%;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 20px;
+  margin-top: -10px;
+  padding: 0 4px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 4px;
+  background: rgba(18, 18, 24, 0.82);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.transition-chip svg {
+  flex: none;
+  width: 14px;
+  height: 9px;
+  fill: currentColor;
+}
+
+.transition-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.transition-chip:hover {
+  border-color: var(--accent-line);
+  color: var(--text);
+}
+
+.transition-chip.is-selected {
+  border-color: var(--selection);
+  color: var(--selection);
+  box-shadow: 0 0 0 1px var(--selection);
+}
+
+.transition-drop {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 5;
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  pointer-events: none;
+}

@@ -7,6 +7,8 @@ import { startRecordingSync } from '../store/recording'
 import { startGenerationSync } from '../store/generation'
 import { startAssistantSync } from '../store/assistant'
 import { startUpdateSync } from '../store/updates'
+import { startLibrarySync } from '../store/library'
+import { startExportMixer } from '../engine/export-mix'
 import { offerRecovery, startRecoveryWriter } from '../lib/recovery'
 
 /** Wires the renderer to the main process: settings, proxies, window title, close requests and autosave. */
@@ -18,6 +20,8 @@ export function useBoot(): void {
     startGenerationSync()
     startAssistantSync()
     startUpdateSync()
+    startLibrarySync()
+    startExportMixer()
     // Read any recovered work before the writer starts, so it is not cleared first.
     let stopRecovery: (() => void) | null = null
     let unmounted = false

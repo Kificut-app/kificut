@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import type { ExportSettings } from './export-formats'
-import { atempoChain, buildRenderPlan, clipToRange, ffColor, num, planToArgs } from './ffmpeg-graph'
+import {
+  atempoChain,
+  buildLayerPlan,
+  buildRenderPlan,
+  clipToRange,
+  ffColor,
+  num,
+  planToArgs,
+  planTransitions
+} from './ffmpeg-graph'
 import type { Clip, MediaItem, Project } from './types'
 import { createClip, createProject } from '../renderer/src/lib/factory'
 
@@ -237,5 +246,71 @@ describe('buildRenderPlan', () => {
     const plan = buildRenderPlan({ project: project(() => []), settings: settings(), overlays: {} })
     expect(planToArgs(plan, '/tmp/g.txt', '/out.mp4', 7)).toContain('-/filter_complex')
     expect(planToArgs(plan, '/tmp/g.txt', '/out.mp4', 6)).toContain('-filter_complex_script')
+  })
+})
+
+describe('transitions', () => {
+  function cut(): Project {
+    return project((p) => {
+      const track = p.tracks[0].id
+      return [
+        createClip({ trackId: track, kind: 'video', mediaId: 'm1', start: 0, duration: 4 }),
+        createClip({
+          trackId: track,
+          kind: 'video',
+          mediaId: 'm1',
+          start: 4,
+          duration: 4,
+          inPoint: 0.2,
+          fadeIn: 1,
+          transitionIn: { type: 'wipe', duration: 1 }
+        })
+      ]
+    })
+  }
+
+  it('render as cuts until their frames are rendered', () => {
+    const plan = buildRenderPlan({ project: cut(), settings: settings(), overlays: {} })
+    expect(plan.inputs.filter((i) => i.includes('/media/clip.mp4'))).toHaveLength(2)
+    expect(plan.filterGraph).toContain('fade=t=in')
+    expect(plan.filterGraph).not.toContain('tpad')
+  })
+
+  it('hide their clips where the rendered transition goes and drop the replaced fade', () => {
+    const p = cut()
+    const [planned] = planTransitions(p, settings())
+    expect([planned.firstFrame, planned.frames]).toEqual([105, 30])
+    const plan = buildRenderPlan({
+      project: p,
+      settings: settings(),
+      overlays: {},
+      transitions: [{ key: planned.resolved.key, path: '/tmp/t.mkv', firstFrame: 105, frames: 30 }]
+    })
+    // The first clip stops at 3.5 s, the second starts at 4.5 s, one second into its source.
+    expect(plan.inputs[0]).toEqual(['-ss', '0', '-t', '3.5', '-i', '/media/clip.mp4'])
+    expect(plan.inputs[1]).toEqual(['-ss', '0.7', '-t', '3.5', '-i', '/media/clip.mp4'])
+    expect(plan.inputs[2]).toEqual(['-i', '/tmp/t.mkv'])
+    expect(plan.filterGraph).toContain('setpts=(N+105)/(30*TB)')
+    expect(plan.filterGraph).not.toContain('fade=t=in')
+  })
+
+  it('hold the first frame of a clip that has nothing before its in point', () => {
+    const p = cut()
+    p.clips[1].inPoint = 0
+    const [planned] = planTransitions(p, settings())
+    const plan = buildLayerPlan({ project: p, settings: settings(), overlays: {} }, p.clips[1], planned)
+    expect(plan.inputs[0]).toEqual(['-ss', '0', '-t', '0.5', '-i', '/media/clip.mp4'])
+    expect(plan.filterGraph).toContain('tpad=start_mode=clone:start_duration=0.5')
+    expect(plan.outputArgs).toEqual([
+      '-map',
+      '[vout]',
+      '-an',
+      '-frames:v',
+      '30',
+      '-f',
+      'rawvideo',
+      '-pix_fmt',
+      'rgba'
+    ])
   })
 })

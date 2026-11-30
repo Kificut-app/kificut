@@ -1,5 +1,5 @@
 import type { ColorAdjust } from '@shared/types'
-import type { DrawLayer, LayerRenderer } from './compositor'
+import type { DrawLayer, LayerRenderer, TransitionJob } from './compositor'
 import type { LayerFx } from './fx-gl'
 
 function sourceSize(source: TexImageSource): [number, number] {
@@ -58,6 +58,13 @@ export class CanvasCompositor implements LayerRenderer {
     ctx.filter = 'none'
     ctx.fillStyle = background
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height)
+  }
+
+  /** Without shaders every transition is drawn as a cross dissolve. */
+  drawTransition(job: TransitionJob): void {
+    const p = Math.min(1, Math.max(0, job.progress))
+    if (job.from) this.draw({ ...job.from, opacity: job.from.opacity * (job.to ? 1 : 1 - p) })
+    if (job.to) this.draw({ ...job.to, opacity: job.to.opacity * p })
   }
 
   draw(layer: DrawLayer): void {

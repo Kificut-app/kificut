@@ -88,6 +88,17 @@ import {
   type MaskShape
 } from '@shared/effects'
 import { runExport } from '../engine/export'
+import {
+  BUILTIN_TRANSITIONS,
+  resolveTransitions,
+  type TransitionEdge,
+  type TransitionParamValue
+} from '@shared/transitions'
+import { BUILTIN_SOUNDS, getBuiltinSound } from '@shared/sounds'
+import { getPack, PACKS, type PackStatus } from '@shared/packs'
+import { allTransitions, transitionInfo, useLibrary } from '../store/library'
+import { removeTransition, setTransition, transitionAt, updateTransition } from '../store/transitions'
+import { placeSound, soundDuration, type SoundSource } from '../store/sounds'
 
 /** A problem the assistant can fix by calling the tool differently. */
 class ToolError extends Error {}
@@ -324,7 +335,41 @@ function describeClip(clip: Clip, project: Project): Record<string, unknown> {
       ...(e.enabled ? {} : { enabled: false })
     }))
   }
+  for (const [edge, transition] of [
+    ['in', clip.transitionIn],
+    ['out', clip.transitionOut]
+  ] as const) {
+    if (!transition) continue
+    out[`transition_${edge}`] = {
+      type: transition.type,
+      duration: r3(transition.duration),
+      ...(transition.params ? { params: transition.params } : {})
+    }
+  }
   return out
+}
+
+function transitionParams(raw: unknown): Record<string, TransitionParamValue> | undefined {
+  if (raw === undefined) return undefined
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+    throw new ToolError('"params" must be an object.')
+  const out: Record<string, TransitionParamValue> = {}
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const ok =
+      typeof value === 'number' ||
+      typeof value === 'boolean' ||
+      (Array.isArray(value) && value.every((v) => typeof v === 'number'))
+    if (!ok) throw new ToolError(`params.${key} must be a number, a boolean or a list of numbers.`)
+    out[key] = value as TransitionParamValue
+  }
+  return out
+}
+
+/** Waits for a library download, up to a minute. */
+async function waitForPack(id: string): Promise<PackStatus | null> {
+  const install = window.kificut.packs.install(id)
+  const timeout = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 60_000))
+  return Promise.race([install, timeout])
 }
 
 function describeProject(): Record<string, unknown> {
@@ -959,6 +1004,166 @@ const tools: Record<string, Tool> = {
     })
     return text(
       `Deleted ${all.length} ${all.length === 1 ? 'clip' : 'clips'}${ripple ? ' and closed the gaps' : ''}. The user can undo this.`
+    )
+  },
+
+  list_transitions() {
+    const installed = useLibrary.getState().packs['gl-transitions']?.state === 'ready'
+    const describe = (t: ReturnType<typeof allTransitions>[number]) => ({
+      type: t.id,
+      name: t.name,
+      category: t.category,
+      description: t.description,
+      ...(Object.keys(t.params).length
+        ? {
+            settings: Object.fromEntries(
+              Object.entries(t.params).map(([key, p]) => [
+                key,
+                {
+                  default: p.default,
+                  ...(p.min !== undefined ? { min: p.min } : {}),
+                  ...(p.max !== undefined ? { max: p.max } : {}),
+                  ...(p.options ? { choices: p.options } : {})
+                }
+              ])
+            )
+          }
+        : {})
+    })
+    const library = allTransitions().filter((t) => t.source === 'library')
+    return json(
+      installed
+        ? `${BUILTIN_TRANSITIONS.length} built-in transitions and ${library.length} from GL Transitions.`
+        : `${BUILTIN_TRANSITIONS.length} built-in transitions. GL Transitions (${getPack('gl-transitions')!.contents}) is not installed; install_library adds it once the user agrees.`,
+      {
+        builtin: BUILTIN_TRANSITIONS.map(describe),
+        ...(installed ? { library: library.map(describe) } : {})
+      }
+    )
+  },
+
+  set_transition(args) {
+    const project = requireProject()
+    const clip = requireClip(project, string(args, 'clip_id', true))
+    if (clip.kind === 'audio') throw new ToolError('Transitions go on video, picture, text and color clips.')
+    const edge = string(args, 'edge', true) as TransitionEdge
+    if (edge !== 'in' && edge !== 'out') throw new ToolError('"edge" must be "in" or "out".')
+    if (bool(args, 'remove')) {
+      if (!transitionAt(clip, edge))
+        return text(`${clip.name} has no transition at its ${edge === 'in' ? 'start' : 'end'}.`)
+      removeTransition(clip.id, edge)
+      return text(`Removed the transition at the ${edge === 'in' ? 'start' : 'end'} of ${clip.name}.`)
+    }
+    const type = string(args, 'type') ?? transitionAt(clip, edge)?.type
+    if (!type) throw new ToolError('Give a "type". Call list_transitions to see them.')
+    const info = transitionInfo(type)
+    if (!info) {
+      throw new ToolError(
+        type.startsWith('gl:')
+          ? `${type} is not available: GL Transitions is not installed, or has no transition by that name. Call list_transitions.`
+          : `Unknown transition "${type}". Call list_transitions to see them.`
+      )
+    }
+    const duration = number(args, 'duration', { min: 0.1 })
+    const params = transitionParams(args.params)
+    const unknown = Object.keys(params ?? {}).filter((key) => !(key in info.params))
+    if (unknown.length) throw new ToolError(`${info.name} has no setting ${unknown.join(', ')}.`)
+    asOneStep(() => {
+      setTransition(clip.id, edge, type, duration)
+      const selected = useEditor.getState().selectedTransition
+      if (selected && params) {
+        updateTransition(selected.clipId, selected.edge, (t) => {
+          t.params = Object.keys(params).length ? params : undefined
+        })
+      }
+    })
+    const placed = resolveTransitions(requireProject()).find(
+      (t) => t.from?.id === clip.id || t.to?.id === clip.id
+    )
+    const where = placed
+      ? placed.from && placed.to
+        ? `between ${placed.from.name} and ${placed.to.name}, from ${r3(placed.start)}s to ${r3(placed.end)}s`
+        : `from ${r3(placed.start)}s to ${r3(placed.end)}s`
+      : 'but the clips are too short for it to run'
+    return text(`Added ${info.name} ${where}.`)
+  },
+
+  async list_sound_effects(args) {
+    const style = string(args, 'style')
+    const status = useLibrary.getState().packs.uisfx
+    const mine = await window.kificut.sounds.mine()
+    const pack = useLibrary.getState().sounds
+    const styles = [...new Set(pack.map((s) => s.group))]
+    const data: Record<string, unknown> = {
+      kificut: BUILTIN_SOUNDS.map((s) => ({
+        sound_id: s.id,
+        name: s.name,
+        category: s.category,
+        seconds: r3(soundDuration({ kind: 'builtin', id: s.id }) ?? 0)
+      })),
+      my_sounds: mine.map((s) => ({ sound_id: s.path, name: s.name }))
+    }
+    if (status?.state === 'ready') {
+      if (style) {
+        const match = styles.find((s) => s.toLowerCase() === style.toLowerCase())
+        if (!match) throw new ToolError(`UI SFX has no style "${style}". Styles: ${styles.join(', ')}.`)
+        data.ui_sfx = pack
+          .filter((s) => s.group === match)
+          .map((s) => ({ sound_id: s.id, name: s.name, category: s.category, seconds: r3(s.duration) }))
+      } else {
+        data.ui_sfx_styles = styles
+      }
+    }
+    return json(
+      status?.state === 'ready'
+        ? 'Sound effects. Pass a style to list the UI SFX sounds of that style.'
+        : `Sound effects. UI SFX (${getPack('uisfx')!.contents}) is not installed; install_library adds it once the user agrees.`,
+      data
+    )
+  },
+
+  async add_sound_effect(args) {
+    const project = requireProject()
+    const id = string(args, 'sound_id', true)!
+    const time = number(args, 'time', { min: 0, required: true })!
+    let source: SoundSource
+    if (getBuiltinSound(id)) source = { kind: 'builtin', id }
+    else if (id.startsWith('uisfx/')) {
+      if (!useLibrary.getState().sounds.some((s) => s.id === id)) {
+        throw new ToolError(`No UI SFX sound "${id}". Is the library installed? Call list_sound_effects.`)
+      }
+      source = { kind: 'pack', id }
+    } else {
+      const path = absolutePath(id, 'sound_id')
+      if (!(await window.kificut.sounds.mine()).some((s) => s.path === path)) {
+        throw new ToolError(`Unknown sound "${id}". Call list_sound_effects to see them.`)
+      }
+      source = { kind: 'mine', path }
+    }
+    const trackName = string(args, 'track')
+    const track = trackName ? findTrack(project, trackName) : undefined
+    if (trackName && !track) throw new ToolError(`No track named ${trackName}.`)
+    if (track && track.kind !== 'audio')
+      throw new ToolError(`${track.name} is a video track. Sounds go on audio tracks.`)
+    await placeSound(source, time, track?.id ?? null)
+    const placed = useEditor.getState().selection
+    const clip = requireProject().clips.find((c) => placed.includes(c.id) && c.kind === 'audio')
+    if (!clip) throw new ToolError('The sound could not be added.')
+    return json(`Added ${clip.name} at ${r3(clip.start)}s.`, describeClip(clip, requireProject()))
+  },
+
+  async install_library(args) {
+    const id = string(args, 'library_id', true)!
+    const pack = getPack(id)
+    if (!pack) throw new ToolError(`Unknown library. Use one of: ${PACKS.map((p) => p.id).join(', ')}.`)
+    const current = (await window.kificut.packs.list()).find((s) => s.id === id)
+    if (current?.state === 'ready') return text(`${pack.name} is already installed.`)
+    const result = await waitForPack(id)
+    if (result?.state === 'ready') return text(`Installed ${pack.name}: ${pack.contents}.`)
+    if (result)
+      throw new ToolError(`${pack.name} could not be installed: ${result.error ?? 'the download stopped.'}`)
+    return text(
+      `${pack.name} is still downloading. Call list_transitions or list_sound_effects in a little while.`
     )
   },
 

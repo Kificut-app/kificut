@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+Transitions and sound effects, and dropdowns that stay open.
+
+### Added
+
+- Transitions: drag one from the new Transitions tab onto a cut, or onto the start or end of a clip to bring it in or take it out. 17 built in: Cross Dissolve, Dip to Black, Flash, Blur, Wipe, Push, Slide, Split, Whip Pan, Zoom In, Spin, Circle, Clock Wipe, Pixelate, Glitch, Light Leak and Ripple. Change the type, length and settings in the inspector. The preview and the export run the same shader
+- GL Transitions, an optional 3.7 MB download with 337 more transitions from gl-transitions.com
+- Sound effects: the new Sounds tab has whooshes, swishes, risers, impacts, booms and interface and game sounds to listen to and drag onto the timeline. They are synthesized on your computer, so they add nothing to the download, and never cover other sound
+- UI SFX, an optional 7.9 MB download with 936 interface sounds in 12 styles, and My Sounds for your own
+- Tools for assistants: `list_transitions`, `set_transition`, `list_sound_effects`, `add_sound_effect` and `install_library`; `get_project` reports transitions
+
+### Changed
+
+- The media panel tabs are icons, with the name of the open one shown, so all seven fit
+
+### Fixed
+
+- Dropdowns in dialogs closed by themselves while anything in the dialog was updating, such as the microphone level in New Recording, which made switching microphones impossible
+- Export progress could jump back near the end
+- Video with a removed background lost its transparency in the export after the project was saved and opened again
+
 ## [0.5.0]
 
 Shapes, borders, shadows and effects for clips.

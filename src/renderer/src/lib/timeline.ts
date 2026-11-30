@@ -162,6 +162,9 @@ export function splitClip(project: Project, clipId: string, time: number, minLen
   right.duration = clip.duration - cut
   right.inPoint = clip.inPoint + cut * clip.speed
   right.fadeIn = 0
+  // The new cut has no transition: the left part keeps the one at the start, the right part the end.
+  right.transitionIn = null
+  clip.transitionOut = null
   clip.duration = cut
   clip.fadeOut = 0
   clip.fadeIn = Math.min(clip.fadeIn, clip.duration)

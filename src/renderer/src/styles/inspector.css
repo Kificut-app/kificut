@@ -230,3 +230,58 @@
 .fx-add {
   width: 100%;
 }
+
+/* Transition inspector */
+
+.kind-dot--transition {
+  background: var(--selection);
+  clip-path: polygon(0 0, 50% 50%, 0 100%, 100% 100%, 50% 50%, 100% 0);
+}
+
+.clip-inspector__title {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transition-inspector__about,
+.transition-inspector__credit {
+  margin: 2px 0 4px;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.transition-inspector__credit {
+  color: var(--text-faint);
+}
+
+.transition-inspector__missing {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.transition-inspector__missing p {
+  margin: 0;
+}
+
+.transition-inspector__vector {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
+
+.transition-inspector__vector .num-field {
+  flex: 1;
+  min-width: 0;
+}

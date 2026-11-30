@@ -79,6 +79,24 @@ Each layer goes through the same steps in both renderers: flip, crop and scale t
 - **Export** (`ClipChain` in `ffmpeg-graph.ts`): filters that keep transparency share one statement; others (`eq`, `unsharp`) run with the alpha split off and merged back. Masks and vignettes are `blend` in planar RGB with alpha (`c3_mode=multiply` for the mask), glow is a split, threshold `lutrgb`, `gblur` and a screen blend, and Camera Shake moves the final `overlay`.
 - **Canvas fallback**: shape, border, shadow, vignette and pixelate match; blur and the color effects use CSS filters; the rest are skipped.
 
+## Transitions
+
+A transition sits on a clip edge (`Clip.transitionIn`, `Clip.transitionOut`: a type, a length and the settings that differ from the defaults). `resolveTransitions` in `src/shared/transitions.ts` decides where each one runs: when another clip on the same track touches that edge, between the two clips and centered on the cut (at most as long as the shorter clip; the incoming clip's transition wins if both have one); otherwise from or to what is below (at most half the clip). During its window the transition draws both clips, so `ownSpan` is where a clip draws itself and `neededSpan` where its picture is needed, past its edges. There the clip shows the next frames of its source, or holds its first or last frame when the source has none. A transition replaces the fade on its edge (`withoutTransitionFades`).
+
+Every transition is a [GL Transition](https://gl-transitions.com/spec): GLSL with `vec4 transition(vec2 uv)` from `getFromColor`, `getToColor`, `progress` and `ratio`. Kificut's own are in `engine/transition-shaders.ts`; the GL Transitions library is downloaded on request (see Libraries). `engine/transition-gl.ts` compiles one into a program with a wrapper that reads the engine's top-row-first textures, works in premultiplied color (so a picture in picture mixes correctly with the tracks below) and falls back to a cross dissolve when a shader does not compile.
+
+- **Preview** (`Compositor.drawTransition`): both clips are drawn as they would be on screen, effects included, into canvas-size textures, then the transition's program draws onto the screen with premultiplied blending. The player keeps each clip's media element through the transition window. The 2D canvas fallback cross dissolves.
+- **Export** (`src/main/export.ts`): before the final render, each transition in the export range (`planTransitions`, on the export's frame grid) is rendered on its own. `buildLayerPlan` renders each of the two clips over a transparent picture at the export size, past its edges, with `tpad` holding frames where the source ends, and FFmpeg streams them as raw RGBA. The main process sends each pair of frames to the editor (`exporter.onMix`), where `engine/export-mix.ts` runs the same program on the GPU, reads the result back and returns it. A third FFmpeg writes the frames losslessly (FFV1 with alpha). `buildRenderPlan` then stops each clip where its transition begins and overlays that file in the track's place, timestamped from the frame count so every frame lands exactly. Without WebGL 2 the mix is a cross dissolve on the CPU.
+- **Tests**: `transitions.test.ts` covers where transitions run, `ffmpeg-graph.test.ts` the plans, and `transition-export.integration.test.ts` runs the whole export path through the real FFmpeg with a CPU mix and checks the colors on both sides of the cut.
+
+## Sound effects
+
+Kificut's own sound effects (`src/shared/sounds.ts`) are recipes for [@clipkit/sfx](https://github.com/clipkit-video/clipkit), a small synthesizer with no dependencies. The editor renders a recipe (`lib/sound-synth.ts`, normalized to just under full scale) for listening and, when the sound is used, as a WAV in `Documents/Kificut/Sounds/Kificut` (`src/main/sounds.ts`). The synthesis is deterministic, so no audio ships with the app. Sounds from a library are copied next to them when first used, and My Sounds is a folder there. `store/sounds.ts` imports the file and places it on a free audio track.
+
+## Libraries
+
+The optional libraries are npm packages (`src/shared/packs.ts`): GL Transitions (`gl-transitions`) and UI SFX (`uisfx`), each pinned to one version with the SHA-512 from the registry's integrity field. `src/main/packs.ts` downloads the package file with `download.ts`, checks it, and reads only what Kificut uses out of the tarball (`tar.ts`, which skips links and paths that would leave the folder): for GL Transitions the transitions that need no extra textures, with their shaders reduced to ASCII, as `transitions.json`; for UI SFX the Ogg files and a list of them from the package's manifest. They live in `<userData>/packs/<id>` with the licenses. The editor loads them into `store/library.ts`.
+
 ## Assistant connector
 
 Assistants such as Claude edit through a fixed set of tools defined once in `src/shared/ai-tools.ts`. Each tool has a JSON Schema for its input and MCP hints such as `readOnlyHint`.
@@ -157,7 +175,7 @@ The Assistant tab runs a provider loop in the main process (`src/main/assistant`
 ## Adding a clip property
 
 1. Add the field to `Clip` in `src/shared/types.ts` and a default in `lib/factory.ts`.
-2. Fill it in for older files in `lib/project-io.ts`.
+2. Fill it in for older files in `lib/project-io.ts` (the loader keeps only the fields it knows).
 3. Add a control in `components/inspector/Inspector.tsx` that changes it through `updateClips` with a coalesce key.
 4. Apply it in the preview in `engine/player.ts` (and the compositors if it affects drawing).
 5. Apply it in the export in `src/shared/ffmpeg-graph.ts`, with a test.

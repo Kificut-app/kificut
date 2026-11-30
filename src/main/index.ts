@@ -22,6 +22,17 @@ import {
   waveform
 } from './media'
 import { cancelModelInstall, installModel, listModelStatus, modelsDir, removeModel } from './models'
+import {
+  cancelPack,
+  installPack,
+  libraryTransitions,
+  listPacks,
+  packDir,
+  packSounds,
+  removePack
+} from './packs'
+import { addMySounds, listMySounds, openMySoundsFolder, saveBuiltinSound, usePackSound } from './sounds'
+import { getPack } from '@shared/packs'
 import { registerAssistantIpc } from './assistant'
 import { registerVoiceIpc } from './voices'
 import { integrateAppImage } from './linux-desktop'
@@ -60,7 +71,7 @@ import {
   startConnector,
   stopConnector
 } from './connector'
-import { cancelExport, isExporting, startExport } from './export'
+import { cancelExport, isExporting, resolveMix, startExport } from './export'
 import { resetVersionCache, toolInfo } from './ffmpeg'
 import {
   addRecentProject,
@@ -242,6 +253,28 @@ function registerIpc(): void {
     return removeModel(id)
   })
 
+  ipcMain.handle(IPC.packsList, () => listPacks())
+  ipcMain.handle(IPC.packsInstall, (_event, id: string) => installPack(id))
+  ipcMain.handle(IPC.packsCancel, (_event, id: string) => cancelPack(id))
+  ipcMain.handle(IPC.packsRemove, (_event, id: string) => removePack(id))
+  ipcMain.handle(IPC.packsTransitions, () => libraryTransitions())
+  ipcMain.handle(IPC.packsSounds, async () => {
+    const sounds = await packSounds()
+    return sounds.map((sound) => {
+      const pack = getPack(sound.id.split('/')[0])
+      return pack ? { ...sound, file: join(packDir(pack), sound.file) } : sound
+    })
+  })
+  ipcMain.handle(IPC.soundsSaveBuiltin, (_event, name: string, wav: Uint8Array) =>
+    saveBuiltinSound(name, wav)
+  )
+  ipcMain.handle(IPC.soundsUsePack, (_event, id: string) => usePackSound(id))
+  ipcMain.handle(IPC.soundsMine, () => listMySounds())
+  ipcMain.handle(IPC.soundsAddMine, (event) => addMySounds(senderWindow(event)))
+  ipcMain.handle(IPC.soundsOpenMine, async () => {
+    await shell.openPath(await openMySoundsFolder())
+  })
+
   registerAssistantIpc()
   registerVoiceIpc()
   registerRecorderIpc()
@@ -390,6 +423,9 @@ function registerIpc(): void {
     return startExport(request, senderWindow(event))
   })
   ipcMain.handle(IPC.exportCancel, () => cancelExport())
+  ipcMain.handle(IPC.exportMixed, (_event, id: number, result: Uint8Array | { error: string }) =>
+    resolveMix(id, result)
+  )
 
   ipcMain.handle(IPC.settingsGet, () => getSettings())
   ipcMain.handle(IPC.settingsSet, (_event, patch: Partial<AppSettings>) => {

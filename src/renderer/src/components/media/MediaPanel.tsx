@@ -1,5 +1,22 @@
 import { useMemo, useState } from 'react'
-import { AudioLines, FileVideo, ImageIcon, Link2Off, Plus, ScanSearch, Search, Upload } from 'lucide-react'
+import {
+  AudioLines,
+  Blend,
+  Clapperboard,
+  FileVideo,
+  ImageIcon,
+  Link2Off,
+  Mic,
+  Music,
+  Palette,
+  Plus,
+  ScanSearch,
+  Search,
+  Sparkles,
+  Type,
+  Upload,
+  type LucideIcon
+} from 'lucide-react'
 import type { MediaItem } from '@shared/types'
 import { formatDuration } from '@shared/time'
 import { useEditor } from '../../store/editor'
@@ -23,34 +40,45 @@ import { Button, ColorField, IconButton, cx } from '../ui/controls'
 import { VoicePanel } from './VoicePanel'
 import { GeneratePanel } from './GeneratePanel'
 import { FootageSearch } from './FootageSearch'
+import { TransitionsPanel } from './TransitionsPanel'
+import { SoundsPanel } from './SoundsPanel'
 
-type Tab = 'media' | 'text' | 'elements' | 'voice' | 'generate'
+type Tab = 'media' | 'text' | 'elements' | 'transitions' | 'sounds' | 'voice' | 'generate'
 
 const NO_MEDIA: MediaItem[] = []
+
+/* Seven tabs do not fit as words, so each is an icon and the open one also shows its name. */
+const TABS: Array<[Tab, string, LucideIcon]> = [
+  ['media', 'Media', Clapperboard],
+  ['text', 'Text', Type],
+  ['elements', 'Elements', Palette],
+  ['transitions', 'Transitions', Blend],
+  ['sounds', 'Sounds', Music],
+  ['voice', 'Voice', Mic],
+  ['generate', 'Generate', Sparkles]
+]
 
 export function MediaPanel() {
   const [tab, setTab] = useState<Tab>('media')
   return (
     <section className="panel media-panel">
-      <div className="panel__tabs" role="tablist">
-        {(
-          [
-            ['media', 'Media'],
-            ['text', 'Text'],
-            ['elements', 'Elements'],
-            ['voice', 'Voice'],
-            ['generate', 'Generate']
-          ] as const
-        ).map(([id, label]) => (
+      <div className="panel__tabs media-panel__tabs" role="tablist">
+        {TABS.map(([id, label, Icon]) => (
           <button
             key={id}
             type="button"
             role="tab"
             aria-selected={tab === id}
+            aria-label={label}
+            data-tip={tab === id ? undefined : label}
             className={cx('panel__tab', tab === id && 'is-active')}
-            onClick={() => setTab(id)}
+            onClick={(e) => {
+              setTab(id)
+              e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+            }}
           >
-            {label}
+            <Icon size={15} />
+            {tab === id && <span>{label}</span>}
           </button>
         ))}
       </div>
@@ -58,6 +86,8 @@ export function MediaPanel() {
         {tab === 'media' && <MediaBin />}
         {tab === 'text' && <TextPresets />}
         {tab === 'elements' && <Elements />}
+        {tab === 'transitions' && <TransitionsPanel />}
+        {tab === 'sounds' && <SoundsPanel />}
         {tab === 'voice' && <VoicePanel />}
         {tab === 'generate' && <GeneratePanel />}
       </div>

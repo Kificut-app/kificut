@@ -1,6 +1,7 @@
 import { computeLayer, fitsToFrame, type LayerRect } from './geometry'
 import type { ExportSettings } from './export-formats'
 import type { Clip, ColorAdjust, MediaItem, Project } from './types'
+import { ownSpan, resolveTransitions, withoutTransitionFades, type ResolvedTransition } from './transitions'
 import {
   activeEffects,
   colorMatrix,
@@ -25,10 +26,24 @@ export interface OverlayImage {
   height: number
 }
 
+/**
+ * A transition rendered before the export (by the renderer, with its shader), overlaid where its
+ * clips are hidden. `frames` frames at the export size and rate, with transparency.
+ */
+export interface TransitionLayer {
+  /** ResolvedTransition.key */
+  key: string
+  path: string
+  /** First export frame it covers. */
+  firstFrame: number
+  frames: number
+}
+
 export interface RenderJob {
   project: Project
   settings: ExportSettings
   overlays: Record<string, OverlayImage>
+  transitions?: TransitionLayer[]
 }
 
 export interface RenderPlan {
@@ -109,12 +124,23 @@ export interface RangeClip {
   fadeOut: number
 }
 
-export function clipToRange(clip: Clip, rangeStart: number, rangeEnd: number): RangeClip | null {
+/**
+ * `span` limits the clip to the part drawn on its own, when transitions draw the rest. Times stay
+ * relative to `rangeStart`.
+ */
+export function clipToRange(
+  clip: Clip,
+  rangeStart: number,
+  rangeEnd: number,
+  span?: [number, number]
+): RangeClip | null {
   const clipEnd = clip.start + clip.duration
-  if (clipEnd <= rangeStart + EPSILON || clip.start >= rangeEnd - EPSILON) return null
+  const from = Math.max(rangeStart, span?.[0] ?? -Infinity)
+  const to = Math.min(rangeEnd, span?.[1] ?? Infinity)
+  if (clipEnd <= from + EPSILON || clip.start >= to - EPSILON) return null
 
-  const head = Math.max(0, rangeStart - clip.start)
-  const tail = Math.max(0, clipEnd - rangeEnd)
+  const head = Math.max(0, from - clip.start)
+  const tail = Math.max(0, clipEnd - to)
   const duration = clip.duration - head - tail
   if (duration <= EPSILON) return null
 
@@ -432,25 +458,353 @@ function hasAudioOutput(settings: ExportSettings): boolean {
   return settings.format !== 'gif'
 }
 
-export function buildRenderPlan(job: RenderJob): RenderPlan {
+interface GraphContext {
+  graph: Graph
+  addInput: (args: string[]) => number
+  media: Map<string, MediaItem>
+  overlays: Record<string, OverlayImage>
+  projectWidth: number
+  projectHeight: number
+  /** Export pixels per project pixel. */
+  k: number
+  fps: number
+  /** Timeline seconds where the rendered range starts. */
+  rangeStart: number
+}
+
+interface ClipDrawOptions {
+  /** Where the clip starts for Camera Shake, when `clip` was moved to render part of a transition. */
+  timeOrigin?: number
+  /** Output seconds to hold the first frame before the source starts. */
+  holdStart?: number
+  /** Repeats the last frame once the source ends. */
+  holdEnd?: boolean
+  /** Source seconds to read, when the source ends before the clip does. */
+  sourceLength?: number
+}
+
+/** Adds one visual clip on top of `current` and returns the new top of the stack. */
+function drawVisualClip(
+  ctx: GraphContext,
+  current: string,
+  clip: Clip,
+  ranged: RangeClip,
+  options: ClipDrawOptions = {}
+): string {
+  const { graph, addInput, media, overlays, projectWidth, projectHeight, k, fps } = ctx
+  let source: { input: string; width: number; height: number; alpha: boolean } | null = null
+
+  if (clip.kind === 'video' || clip.kind === 'image') {
+    const item = clip.mediaId ? media.get(clip.mediaId) : undefined
+    if (!item || !item.hasVideo) return current
+    if (clip.kind === 'video') {
+      const index = addInput([
+        '-ss',
+        num(ranged.inPoint),
+        '-t',
+        num(options.sourceLength ?? ranged.duration * clip.speed),
+        // FFmpeg's built-in VP8/VP9 decoders drop the alpha channel; libvpx keeps it.
+        ...(item.alpha ? ['-c:v', item.videoCodec === 'vp8' ? 'libvpx' : 'libvpx-vp9'] : []),
+        '-i',
+        item.path
+      ])
+      source = {
+        input: `[${index}:v]`,
+        width: item.width,
+        height: item.height,
+        alpha: Boolean(item.alpha)
+      }
+    } else {
+      const index = addInput([
+        '-loop',
+        '1',
+        '-framerate',
+        num(fps),
+        '-t',
+        num(ranged.duration),
+        '-i',
+        item.path
+      ])
+      source = { input: `[${index}:v]`, width: item.width, height: item.height, alpha: true }
+    }
+  } else if (clip.kind === 'text') {
+    const overlay = overlays[clip.id]
+    if (!overlay) return current
+    const index = addInput([
+      '-loop',
+      '1',
+      '-framerate',
+      num(fps),
+      '-t',
+      num(ranged.duration),
+      '-i',
+      overlay.path
+    ])
+    source = { input: `[${index}:v]`, width: overlay.width, height: overlay.height, alpha: true }
+  } else if (clip.kind === 'solid') {
+    const label = graph.add(
+      '',
+      [
+        `color=c=${ffColor(clip.solidColor ?? '#000000')}:s=${projectWidth}x${projectHeight}:r=${num(
+          fps
+        )}:d=${num(ranged.duration)}`
+      ],
+      graph.label('solid')
+    )
+    source = { input: label, width: projectWidth, height: projectHeight, alpha: false }
+  }
+
+  if (!source) return current
+
+  const layer = computeLayer(
+    clip.transform,
+    source.width,
+    source.height,
+    projectWidth,
+    projectHeight,
+    fitsToFrame(clip.kind)
+  )
+  const t = clip.transform
+  const [scaledWidth, scaledHeight] = exportLayerSize(layer, k)
+
+  const head: string[] = []
+  if (clip.kind === 'video' && Math.abs(clip.speed - 1) > EPSILON) {
+    head.push(`setpts=(PTS-STARTPTS)/${num(clip.speed)}`)
+  } else {
+    head.push('setpts=PTS-STARTPTS')
+  }
+  head.push(`fps=${num(fps)}`)
+  // Transitions past the ends of the source hold its first or last frame.
+  if (options.holdStart && options.holdStart > EPSILON) {
+    head.push(`tpad=start_mode=clone:start_duration=${num(options.holdStart)}`)
+  }
+  if (options.holdEnd) head.push(`tpad=stop_mode=clone:stop_duration=${num(ranged.duration)}`)
+  if (t.flipH) head.push('hflip')
+  if (t.flipV) head.push('vflip')
+  const cropW = 1 - t.cropLeft - t.cropRight
+  const cropH = 1 - t.cropTop - t.cropBottom
+  if (cropW < 1 - EPSILON || cropH < 1 - EPSILON) {
+    head.push(`crop=iw*${num(cropW)}:ih*${num(cropH)}:iw*${num(t.cropLeft)}:ih*${num(t.cropTop)}`)
+  }
+  head.push(`scale=${scaledWidth}:${scaledHeight}:flags=bicubic`)
+
+  const chain = new ClipChain(graph, source.input, head, source.alpha)
+  const image = (key: string): string | null => {
+    const file = overlays[key]
+    if (!file) return null
+    const index = addInput([
+      '-loop',
+      '1',
+      '-framerate',
+      num(fps),
+      '-t',
+      num(ranged.duration),
+      '-i',
+      file.path
+    ])
+    return graph.add(`[${index}:v]`, [`scale=${scaledWidth}:${scaledHeight}`, 'format=gbrap'])
+  }
+
+  if (clip.kind === 'video' || clip.kind === 'image') {
+    if (needsEq(clip.color)) chain.alphaUnsafe([eqFilter(clip.color)])
+    const gains = temperatureGains(clip.color.temperature ?? 0, clip.color.tint ?? 0)
+    if (gains.some((g) => Math.abs(g - 1) > EPSILON)) {
+      chain.add([`colorchannelmixer=rr=${num(gains[0])}:gg=${num(gains[1])}:bb=${num(gains[2])}`])
+    }
+  }
+  for (const effect of activeEffects(clip)) {
+    addEffect(chain, effect, {
+      k,
+      width: scaledWidth,
+      height: scaledHeight,
+      vignette: () => image(fxImageKey.vignette(clip.id, effect.id))
+    })
+  }
+
+  const mask = clip.mask ? image(fxImageKey.mask(clip.id)) : null
+  if (mask) chain.blend(mask, 'c3_mode=multiply')
+  const border = clip.border ? image(fxImageKey.border(clip.id)) : null
+  if (border) chain.overlay(border)
+  if (clip.shadow && clip.shadow.opacity > EPSILON) {
+    chain.shadow(clip.shadow, shadowLayout(clip.shadow, k, t.rotation), {
+      width: scaledWidth,
+      height: scaledHeight,
+      fps,
+      duration: ranged.duration
+    })
+  }
+
+  const tail: string[] = ['format=rgba']
+  if (Math.abs(t.rotation) > EPSILON) {
+    const rad = num((t.rotation * Math.PI) / 180, 8)
+    tail.push(`rotate=a=${rad}:ow=rotw(${rad}):oh=roth(${rad}):c=none`)
+  }
+  if (t.opacity < 1 - EPSILON) tail.push(`colorchannelmixer=aa=${num(Math.max(0, t.opacity))}`)
+  if (ranged.fadeIn > EPSILON) tail.push(`fade=t=in:st=0:d=${num(ranged.fadeIn)}:alpha=1`)
+  if (ranged.fadeOutStart !== null) {
+    tail.push(`fade=t=out:st=${num(ranged.fadeOutStart)}:d=${num(ranged.fadeOut)}:alpha=1`)
+  }
+  tail.push(`setpts=PTS+${num(ranged.start)}/TB`)
+  chain.add(tail)
+  const prepared = chain.finish()
+
+  const cx = num(layer.cx * k, 3)
+  const cy = num(layer.cy * k, 3)
+  let x = `x=${cx}-overlay_w/2`
+  let y = `y=${cy}-overlay_h/2`
+  const shakes = activeEffects(clip).filter((e) => e.type === 'shake')
+  if (shakes.length) {
+    // Clip time: render time plus where the render starts, minus where the clip starts.
+    const offset = ctx.rangeStart - (options.timeOrigin ?? clip.start)
+    const local = `t${offset < 0 ? '-' : '+'}${num(Math.abs(offset))}`
+    const parts = shakes.map((e) => shakeExpressions(e, local, k, (n) => num(n, 4)))
+    x = `x='${cx}-overlay_w/2+${parts.map((p) => p[0]).join('+')}'`
+    y = `y='${cy}-overlay_h/2+${parts.map((p) => p[1]).join('+')}'`
+  }
+  const end = ranged.start + ranged.duration
+  return graph.add(
+    [current, prepared],
+    [`overlay=${x}:${y}:eof_action=pass:enable='between(t,${num(ranged.start)},${num(end)})'`],
+    graph.label('v')
+  )
+}
+
+/** A transition the export renders, in export frames. */
+export interface PlannedTransition {
+  resolved: ResolvedTransition
+  firstFrame: number
+  frames: number
+}
+
+/** Frames of the export, counted from its start. */
+function frameCount(settings: ExportSettings): number {
+  return Math.max(1, Math.round(Math.max(settings.end - settings.start, 1 / settings.fps) * settings.fps))
+}
+
+/** The transitions in the export range on visible tracks, aligned to export frames. */
+export function planTransitions(project: Project, settings: ExportSettings): PlannedTransition[] {
+  if (!hasVideoOutput(settings)) return []
+  const visible = new Set(project.tracks.filter((t) => t.kind === 'video' && !t.hidden).map((t) => t.id))
+  const total = frameCount(settings)
+  const planned: PlannedTransition[] = []
+  for (const resolved of resolveTransitions(project)) {
+    if (!visible.has(resolved.trackId)) continue
+    const first = Math.min(total, Math.max(0, Math.round((resolved.start - settings.start) * settings.fps)))
+    const last = Math.min(total, Math.max(0, Math.round((resolved.end - settings.start) * settings.fps)))
+    if (last > first) planned.push({ resolved, firstFrame: first, frames: last - first })
+  }
+  return planned
+}
+
+/** 0 to 1 through a transition, at an export frame. The preview uses the same timeline formula. */
+export function plannedProgress(planned: PlannedTransition, settings: ExportSettings, index: number): number {
+  const time = settings.start + (planned.firstFrame + index) / settings.fps
+  const { start, end } = planned.resolved
+  return end > start ? Math.min(1, Math.max(0, (time - start) / (end - start))) : 1
+}
+
+function graphContext(job: RenderJob, graph: Graph, inputs: string[][], rangeStart: number): GraphContext {
   const { project, settings, overlays } = job
-  const { width: projectWidth, height: projectHeight } = project.settings
+  return {
+    graph,
+    addInput: (args) => {
+      inputs.push(args)
+      return inputs.length - 1
+    },
+    media: new Map(project.media.map((m) => [m.id, m])),
+    overlays,
+    projectWidth: project.settings.width,
+    projectHeight: project.settings.height,
+    k: even(settings.width) / project.settings.width,
+    fps: settings.fps,
+    rangeStart
+  }
+}
+
+/**
+ * Renders one clip of a transition on a transparent picture at the export size, as raw RGBA on
+ * stdout: the frames of the transition window, past the clip's own edges where needed. The fade on
+ * that edge is left out, as the transition replaces it.
+ */
+export function buildLayerPlan(job: RenderJob, clip: Clip, planned: PlannedTransition): RenderPlan {
+  const { settings } = job
+  const fps = settings.fps
+  const outWidth = even(settings.width)
+  const outHeight = even(settings.height)
+  const start = settings.start + planned.firstFrame / fps
+  const duration = planned.frames / fps
+  const graph = new Graph()
+  const inputs: string[][] = []
+  const ctx = graphContext(job, graph, inputs, start)
+
+  const options: ClipDrawOptions = { timeOrigin: clip.start }
+  let inPoint = clip.inPoint + (start - clip.start) * clip.speed
+  const item = clip.mediaId ? ctx.media.get(clip.mediaId) : undefined
+  if (clip.kind === 'video' && item) {
+    const sourceEnd = inPoint + duration * clip.speed
+    const last = Math.max(0, item.duration - 1 / fps)
+    const first = Math.min(Math.max(0, inPoint), last)
+    const until = Math.min(Math.max(sourceEnd, first + 1 / fps), item.duration)
+    options.holdStart = inPoint < 0 ? -inPoint / clip.speed : 0
+    options.holdEnd = sourceEnd > item.duration + EPSILON
+    options.sourceLength = Math.max(1 / fps, until - first)
+    inPoint = first
+  }
+  const moved: Clip = {
+    ...clip,
+    start,
+    duration,
+    inPoint: Math.max(0, inPoint),
+    fadeIn: 0,
+    fadeOut: 0,
+    transitionIn: null,
+    transitionOut: null
+  }
+  const ranged = clipToRange(moved, start, start + duration)!
+  const base = graph.add(
+    '',
+    [`color=c=black@0:s=${outWidth}x${outHeight}:r=${num(fps)}:d=${num(duration)}`, 'format=rgba'],
+    graph.label('base')
+  )
+  const top = drawVisualClip(ctx, base, moved, ranged, options)
+  const out = graph.add(top, ['format=rgba'], '[vout]')
+  return {
+    inputs,
+    filterGraph: graph.toString(),
+    outputArgs: [
+      '-map',
+      out,
+      '-an',
+      '-frames:v',
+      String(planned.frames),
+      '-f',
+      'rawvideo',
+      '-pix_fmt',
+      'rgba'
+    ],
+    duration
+  }
+}
+
+export function buildRenderPlan(job: RenderJob): RenderPlan {
+  const { project, settings } = job
   const outWidth = even(settings.width)
   const outHeight = even(settings.height)
   const fps = settings.fps
   const total = Math.max(settings.end - settings.start, 1 / fps)
-  const k = outWidth / projectWidth
-  const media = new Map<string, MediaItem>(project.media.map((m) => [m.id, m]))
 
   const graph = new Graph()
   const inputs: string[][] = []
-  const addInput = (args: string[]): number => {
-    inputs.push(args)
-    return inputs.length - 1
-  }
+  const ctx = graphContext(job, graph, inputs, settings.start)
+  const { addInput, media } = ctx
 
   const wantVideo = hasVideoOutput(settings)
   const wantAudio = hasAudioOutput(settings)
+
+  // Transitions that were rendered: their clips are hidden while they run.
+  const layers = new Map((job.transitions ?? []).map((l) => [l.key, l]))
+  const rendered = planTransitions(project, settings).filter((p) => layers.has(p.resolved.key))
+  const resolved = rendered.map((p) => p.resolved)
 
   let videoOut: string | null = null
   if (wantVideo) {
@@ -468,178 +822,34 @@ export function buildRenderPlan(job: RenderJob): RenderPlan {
         .filter((c) => c.trackId === track.id && c.kind !== 'audio')
         .sort((a, b) => a.start - b.start)
 
-      for (const clip of clips) {
-        const ranged = clipToRange(clip, settings.start, settings.end)
+      for (const original of clips) {
+        const clip = withoutTransitionFades(original, resolved)
+        // A clip stops where its transition's frames begin, on the export's frame grid.
+        let [spanStart, spanEnd] = ownSpan(clip, resolved)
+        for (const p of rendered) {
+          const frameTime = (frame: number) => settings.start + frame / fps
+          if (p.resolved.to?.id === clip.id) spanStart = frameTime(p.firstFrame + p.frames)
+          if (p.resolved.from?.id === clip.id) spanEnd = frameTime(p.firstFrame)
+        }
+        const ranged = clipToRange(clip, settings.start, settings.end, [spanStart, spanEnd])
         if (!ranged) continue
+        current = drawVisualClip(ctx, current, clip, ranged)
+      }
 
-        let source: { input: string; width: number; height: number; alpha: boolean } | null = null
-
-        if (clip.kind === 'video' || clip.kind === 'image') {
-          const item = clip.mediaId ? media.get(clip.mediaId) : undefined
-          if (!item || !item.hasVideo) continue
-          if (clip.kind === 'video') {
-            const index = addInput([
-              '-ss',
-              num(ranged.inPoint),
-              '-t',
-              num(ranged.duration * clip.speed),
-              // FFmpeg's built-in VP8/VP9 decoders drop the alpha channel; libvpx keeps it.
-              ...(item.alpha ? ['-c:v', item.videoCodec === 'vp8' ? 'libvpx' : 'libvpx-vp9'] : []),
-              '-i',
-              item.path
-            ])
-            source = {
-              input: `[${index}:v]`,
-              width: item.width,
-              height: item.height,
-              alpha: Boolean(item.alpha)
-            }
-          } else {
-            const index = addInput([
-              '-loop',
-              '1',
-              '-framerate',
-              num(fps),
-              '-t',
-              num(ranged.duration),
-              '-i',
-              item.path
-            ])
-            source = { input: `[${index}:v]`, width: item.width, height: item.height, alpha: true }
-          }
-        } else if (clip.kind === 'text') {
-          const overlay = overlays[clip.id]
-          if (!overlay) continue
-          const index = addInput([
-            '-loop',
-            '1',
-            '-framerate',
-            num(fps),
-            '-t',
-            num(ranged.duration),
-            '-i',
-            overlay.path
-          ])
-          source = { input: `[${index}:v]`, width: overlay.width, height: overlay.height, alpha: true }
-        } else if (clip.kind === 'solid') {
-          const label = graph.add(
-            '',
-            [
-              `color=c=${ffColor(clip.solidColor ?? '#000000')}:s=${projectWidth}x${projectHeight}:r=${num(
-                fps
-              )}:d=${num(ranged.duration)}`
-            ],
-            graph.label('solid')
-          )
-          source = { input: label, width: projectWidth, height: projectHeight, alpha: false }
-        }
-
-        if (!source) continue
-
-        const layer = computeLayer(
-          clip.transform,
-          source.width,
-          source.height,
-          projectWidth,
-          projectHeight,
-          fitsToFrame(clip.kind)
-        )
-        const t = clip.transform
-        const [scaledWidth, scaledHeight] = exportLayerSize(layer, k)
-
-        const head: string[] = []
-        if (clip.kind === 'video' && Math.abs(clip.speed - 1) > EPSILON) {
-          head.push(`setpts=(PTS-STARTPTS)/${num(clip.speed)}`)
-        } else {
-          head.push('setpts=PTS-STARTPTS')
-        }
-        head.push(`fps=${num(fps)}`)
-        if (t.flipH) head.push('hflip')
-        if (t.flipV) head.push('vflip')
-        const cropW = 1 - t.cropLeft - t.cropRight
-        const cropH = 1 - t.cropTop - t.cropBottom
-        if (cropW < 1 - EPSILON || cropH < 1 - EPSILON) {
-          head.push(`crop=iw*${num(cropW)}:ih*${num(cropH)}:iw*${num(t.cropLeft)}:ih*${num(t.cropTop)}`)
-        }
-        head.push(`scale=${scaledWidth}:${scaledHeight}:flags=bicubic`)
-
-        const chain = new ClipChain(graph, source.input, head, source.alpha)
-        const image = (key: string): string | null => {
-          const file = overlays[key]
-          if (!file) return null
-          const index = addInput([
-            '-loop',
-            '1',
-            '-framerate',
-            num(fps),
-            '-t',
-            num(ranged.duration),
-            '-i',
-            file.path
-          ])
-          return graph.add(`[${index}:v]`, [`scale=${scaledWidth}:${scaledHeight}`, 'format=gbrap'])
-        }
-
-        if (clip.kind === 'video' || clip.kind === 'image') {
-          if (needsEq(clip.color)) chain.alphaUnsafe([eqFilter(clip.color)])
-          const gains = temperatureGains(clip.color.temperature ?? 0, clip.color.tint ?? 0)
-          if (gains.some((g) => Math.abs(g - 1) > EPSILON)) {
-            chain.add([`colorchannelmixer=rr=${num(gains[0])}:gg=${num(gains[1])}:bb=${num(gains[2])}`])
-          }
-        }
-        for (const effect of activeEffects(clip)) {
-          addEffect(chain, effect, {
-            k,
-            width: scaledWidth,
-            height: scaledHeight,
-            vignette: () => image(fxImageKey.vignette(clip.id, effect.id))
-          })
-        }
-
-        const mask = clip.mask ? image(fxImageKey.mask(clip.id)) : null
-        if (mask) chain.blend(mask, 'c3_mode=multiply')
-        const border = clip.border ? image(fxImageKey.border(clip.id)) : null
-        if (border) chain.overlay(border)
-        if (clip.shadow && clip.shadow.opacity > EPSILON) {
-          chain.shadow(clip.shadow, shadowLayout(clip.shadow, k, t.rotation), {
-            width: scaledWidth,
-            height: scaledHeight,
-            fps,
-            duration: ranged.duration
-          })
-        }
-
-        const tail: string[] = ['format=rgba']
-        if (Math.abs(t.rotation) > EPSILON) {
-          const rad = num((t.rotation * Math.PI) / 180, 8)
-          tail.push(`rotate=a=${rad}:ow=rotw(${rad}):oh=roth(${rad}):c=none`)
-        }
-        if (t.opacity < 1 - EPSILON) tail.push(`colorchannelmixer=aa=${num(Math.max(0, t.opacity))}`)
-        if (ranged.fadeIn > EPSILON) tail.push(`fade=t=in:st=0:d=${num(ranged.fadeIn)}:alpha=1`)
-        if (ranged.fadeOutStart !== null) {
-          tail.push(`fade=t=out:st=${num(ranged.fadeOutStart)}:d=${num(ranged.fadeOut)}:alpha=1`)
-        }
-        tail.push(`setpts=PTS+${num(ranged.start)}/TB`)
-        chain.add(tail)
-        const prepared = chain.finish()
-
-        const cx = num(layer.cx * k, 3)
-        const cy = num(layer.cy * k, 3)
-        let x = `x=${cx}-overlay_w/2`
-        let y = `y=${cy}-overlay_h/2`
-        const shakes = activeEffects(clip).filter((e) => e.type === 'shake')
-        if (shakes.length) {
-          // Clip time: export time plus where the export starts, minus where the clip starts.
-          const offset = settings.start - clip.start
-          const local = `t${offset < 0 ? '-' : '+'}${num(Math.abs(offset))}`
-          const parts = shakes.map((e) => shakeExpressions(e, local, k, (n) => num(n, 4)))
-          x = `x='${cx}-overlay_w/2+${parts.map((p) => p[0]).join('+')}'`
-          y = `y='${cy}-overlay_h/2+${parts.map((p) => p[1]).join('+')}'`
-        }
-        const end = ranged.start + ranged.duration
+      for (const p of rendered) {
+        if (p.resolved.trackId !== track.id) continue
+        const layer = layers.get(p.resolved.key)!
+        const index = addInput(['-i', layer.path])
+        // Timestamps from the frame count, so each frame lands exactly on its export frame.
+        const prepared = graph.add(`[${index}:v]`, [
+          'format=rgba',
+          `setpts=(N+${p.firstFrame})/(${num(fps)}*TB)`
+        ])
+        const from = num((p.firstFrame - 0.5) / fps)
+        const to = num((p.firstFrame + p.frames - 0.5) / fps)
         current = graph.add(
           [current, prepared],
-          [`overlay=${x}:${y}:eof_action=pass:enable='between(t,${num(ranged.start)},${num(end)})'`],
+          [`overlay=0:0:eof_action=pass:enable='between(t,${from},${to})'`],
           graph.label('v')
         )
       }

@@ -26,6 +26,7 @@ import {
   zoomBy,
   zoomToFit
 } from '../store/actions'
+import { removeSelectedTransition } from '../store/transitions'
 import { useUi } from '../store/ui'
 import { player } from '../engine/player'
 import { hasMod, isEditableTarget, isMac } from '../lib/platform'
@@ -82,7 +83,7 @@ export function useShortcuts(): void {
             break
           case 'Delete':
           case 'Backspace':
-            deleteSelection(e.shiftKey)
+            if (!removeSelectedTransition()) deleteSelection(e.shiftKey)
             break
           case 'Escape':
             clearSelection()
@@ -236,7 +237,7 @@ export function useMenuCommands(): void {
           duplicateSelection()
           break
         case 'delete':
-          deleteSelection(false)
+          if (!removeSelectedTransition()) deleteSelection(false)
           break
         case 'ripple-delete':
           deleteSelection(true)

@@ -26,6 +26,9 @@ import type {
   ModelCapabilities
 } from './generation'
 import type { AssistantEvent, AssistantSettings, ProviderId, ProviderUpdate } from './assistant'
+import type { LibraryTransition, PackSound, PackStatus } from './packs'
+import type { MySound } from './sounds'
+import type { TransitionParamValue } from './transitions'
 import type {
   AiStatus,
   AppSettings,
@@ -93,6 +96,21 @@ export interface ExportRequest {
 
 export type { OverlayImage }
 
+/**
+ * One frame of a transition for the export: the outgoing and incoming layers as straight RGBA at the
+ * export size (null for nothing), mixed by the renderer with the transition's shader.
+ */
+export interface MixRequest {
+  id: number
+  type: string
+  params: Record<string, TransitionParamValue>
+  width: number
+  height: number
+  progress: number
+  from: Uint8Array | null
+  to: Uint8Array | null
+}
+
 export interface AiCall {
   callId: number
   name: string
@@ -128,6 +146,28 @@ export interface KificutApi {
     decodeAudio(path: string, sampleRate: number): Promise<Float32Array>
     /** Saves generated audio (WAV bytes) to Documents/Kificut/Generated and returns the path. */
     saveGenerated(name: string, data: Uint8Array): Promise<string>
+  }
+
+  packs: {
+    list(): Promise<PackStatus[]>
+    install(id: string): Promise<PackStatus>
+    cancel(id: string): Promise<void>
+    remove(id: string): Promise<PackStatus>
+    /** The installed GL Transitions, or none. */
+    transitions(): Promise<LibraryTransition[]>
+    /** The installed library sounds, with `file` as an absolute path. */
+    sounds(): Promise<PackSound[]>
+    onStatus(callback: (status: PackStatus) => void): () => void
+  }
+
+  sounds: {
+    /** Writes one of Kificut's own sounds (WAV bytes) to Documents/Kificut/Sounds and returns the path. */
+    saveBuiltin(name: string, wav: Uint8Array): Promise<string>
+    /** Copies a library sound to Documents/Kificut/Sounds and returns the path. */
+    usePack(id: string): Promise<string>
+    mine(): Promise<MySound[]>
+    addMine(): Promise<MySound[]>
+    openMine(): Promise<void>
   }
 
   models: {
@@ -292,6 +332,9 @@ export interface KificutApi {
     start(request: ExportRequest): Promise<ExportResult>
     cancel(): Promise<void>
     onProgress(callback: (progress: ExportProgress) => void): () => void
+    /** Mixes transition frames for the export. */
+    onMix(callback: (request: MixRequest) => void): () => void
+    mixed(id: number, result: Uint8Array | { error: string }): Promise<void>
   }
 
   settings: {
@@ -334,6 +377,20 @@ export const IPC = {
   exportStart: 'export:start',
   exportCancel: 'export:cancel',
   exportProgress: 'export:progress',
+  exportMix: 'export:mix',
+  exportMixed: 'export:mixed',
+  packsList: 'packs:list',
+  packsInstall: 'packs:install',
+  packsCancel: 'packs:cancel',
+  packsRemove: 'packs:remove',
+  packsTransitions: 'packs:transitions',
+  packsSounds: 'packs:sounds',
+  packsStatus: 'packs:status',
+  soundsSaveBuiltin: 'sounds:save-builtin',
+  soundsUsePack: 'sounds:use-pack',
+  soundsMine: 'sounds:mine',
+  soundsAddMine: 'sounds:add-mine',
+  soundsOpenMine: 'sounds:open-mine',
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',
   settingsTools: 'settings:tools',

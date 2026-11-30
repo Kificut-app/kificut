@@ -37,6 +37,8 @@ describe('AI tool definitions', () => {
         'list_ai_models',
         'list_generations',
         'list_media_files',
+        'list_sound_effects',
+        'list_transitions',
         'list_voices',
         'transcribe_media',
         'view_frame'
