@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.6.0]
+
 Transitions and sound effects, and dropdowns that stay open.
 
 ### Added
