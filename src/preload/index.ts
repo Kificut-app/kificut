@@ -96,6 +96,13 @@ const api: KificutApi = {
     onChange: (callback) => subscribe<[CustomVoice[]]>(IPC.voicesChanged, callback)
   },
 
+  voiceover: {
+    allowMicrophone: () => ipcRenderer.invoke(IPC.voiceoverMicrophone),
+    begin: (format) => ipcRenderer.invoke(IPC.voiceoverBegin, format),
+    write: (id, data) => ipcRenderer.invoke(IPC.voiceoverWrite, id, data),
+    finish: (id) => ipcRenderer.invoke(IPC.voiceoverFinish, id),
+    discard: (id) => ipcRenderer.invoke(IPC.voiceoverDiscard, id)
+  },
   recorder: {
     support: () => ipcRenderer.invoke(IPC.recorderSupport),
     sources: () => ipcRenderer.invoke(IPC.recorderSources),
@@ -107,7 +114,7 @@ const api: KificutApi = {
     onStatus: (callback) => subscribe<[RecorderStatus | null]>(IPC.recorderStatus, callback),
     onResult: (callback) => subscribe<[RecordingResult]>(IPC.recorderResult, callback),
     onError: (callback) => subscribe<[string]>(IPC.recorderError, callback),
-    onRecovered: (callback) => subscribe<[string[]]>(IPC.recorderRecovered, callback),
+    recovered: () => ipcRenderer.invoke(IPC.recorderRecovered),
     session: () => ipcRenderer.invoke(IPC.recorderSession),
     write: (role, position, data) => ipcRenderer.invoke(IPC.recorderWrite, role, position, data),
     report: (status) => ipcRenderer.send(IPC.recorderReport, status),

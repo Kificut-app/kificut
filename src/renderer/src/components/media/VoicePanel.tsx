@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { AudioLines, Check, Pause, Pencil, Play, Plus, Trash2, UserRound } from 'lucide-react'
+import { AudioLines, Check, Mic, Pause, Pencil, Play, Plus, Trash2, UserRound } from 'lucide-react'
 import { DEFAULT_VOICE, getLocalModel, KOKORO_VOICES, type LocalModelInfo } from '@shared/models'
 import { VOICE_CLONE_MODEL, type CustomVoice } from '@shared/voices'
 import { cancelModelInstall, formatBytes, installModel, useModels } from '../../store/models'
 import { useVoices } from '../../store/voices'
-import { confirmDialog, toast } from '../../store/ui'
+import { confirmDialog, setVoiceMode, toast, useUi, type VoiceMode } from '../../store/ui'
 import { errorText } from '../../store/actions'
 import { generateVoiceover } from '../../local-ai/commands'
 import { mediaUrl } from '../../lib/media'
-import { Button, Select, Slider } from '../ui/controls'
+import { Button, Segmented, Select, Slider } from '../ui/controls'
 import { AddVoiceDialog } from './AddVoiceDialog'
+import { RecordVoice } from './RecordVoice'
 
 const KOKORO = getLocalModel('kokoro-82m')!
 const CHATTERBOX = getLocalModel(VOICE_CLONE_MODEL)!
@@ -64,7 +65,27 @@ function InstallButton({ model }: { model: LocalModelInfo }) {
   )
 }
 
+/** Voiceovers: recorded from a microphone, or read from a script. */
 export function VoicePanel() {
+  const mode = useUi((s) => s.voiceMode)
+  return (
+    <div className="voice-panel">
+      <div className="voice-panel__modes">
+        <Segmented<VoiceMode>
+          value={mode}
+          onChange={setVoiceMode}
+          options={[
+            { value: 'record', label: 'Record', icon: <Mic size={13} /> },
+            { value: 'text', label: 'From Text', icon: <AudioLines size={13} /> }
+          ]}
+        />
+      </div>
+      {mode === 'record' ? <RecordVoice /> : <TextVoice />}
+    </div>
+  )
+}
+
+function TextVoice() {
   const kokoroReady = useModels((s) => s[KOKORO.id]?.state === 'installed')
   const cloneReady = useModels((s) => s[CHATTERBOX.id]?.state === 'installed')
   const voices = useVoices((s) => s.voices)

@@ -17,6 +17,7 @@ import type {
   RecordingResult
 } from './recording'
 import type { RecoverySnapshot, UpdateStatus } from './updates'
+import type { WavFormat } from './voiceover'
 import type {
   GenerationJob,
   GenerationRequest,
@@ -76,6 +77,7 @@ export type MenuCommand =
   | 'about'
   | 'check-updates'
   | 'new-recording'
+  | 'record-voiceover'
 
 export type ClaudeCodeResult =
   | { ok: true }
@@ -216,8 +218,11 @@ export interface KificutApi {
     onStatus(callback: (status: RecorderStatus | null) => void): () => void
     onResult(callback: (result: RecordingResult) => void): () => void
     onError(callback: (message: string) => void): () => void
-    /** Recordings that were interrupted (for example by a crash) and have been saved since. */
-    onRecovered(callback: (paths: string[]) => void): () => void
+    /**
+     * Recordings and voiceover takes that were interrupted (for example by a crash) and have been
+     * saved since. Only the first call after Kificut starts returns them.
+     */
+    recovered(): Promise<string[]>
 
     /* Used by the recorder windows. */
     session(): Promise<RecorderSession>
@@ -231,6 +236,22 @@ export interface KificutApi {
     areaDisplay(): Promise<DisplayInfo>
     areaDone(area: AreaRect | null): Promise<void>
     cameraView(): Promise<{ deviceId: string; shape: 'circle' | 'wide' }>
+  }
+
+  /**
+   * Voiceover takes recorded in the editor window. The window captures the microphone and sends
+   * PCM samples; the main process writes them to a WAV file in the recordings folder.
+   */
+  voiceover: {
+    /** Asks for the microphone where the system requires it (macOS). Resolves false if refused. */
+    allowMicrophone(): Promise<boolean>
+    /** Creates the file for a take. */
+    begin(format: WavFormat): Promise<{ id: string; path: string }>
+    /** Appends samples, in the take's format. */
+    write(id: string, data: Uint8Array): Promise<void>
+    /** Completes the file and returns its path. */
+    finish(id: string): Promise<string>
+    discard(id: string): Promise<void>
   }
 
   /** Scenes and pictures (Google, fal.ai, ComfyUI). Keys stay in the main process. */
@@ -450,6 +471,11 @@ export const IPC = {
   recorderAreaDisplay: 'recorder:area-display',
   recorderAreaDone: 'recorder:area-done',
   recorderCameraView: 'recorder:camera-view',
+  voiceoverMicrophone: 'voiceover:microphone',
+  voiceoverBegin: 'voiceover:begin',
+  voiceoverWrite: 'voiceover:write',
+  voiceoverFinish: 'voiceover:finish',
+  voiceoverDiscard: 'voiceover:discard',
   updatesStatus: 'updates:status',
   generationSettings: 'generation:settings',
   generationUpdate: 'generation:update',

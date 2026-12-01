@@ -44,6 +44,7 @@ import {
   stopBeforeQuit
 } from './recorder'
 import { stopVoiceEngine } from './voice-engine'
+import { recoverVoiceovers, registerVoiceoverIpc } from './voiceover'
 import { VOICE_CLONE_MODEL } from '@shared/voices'
 import { registerGenerationIpc } from './generation'
 import { checkForUpdates, installUpdate, startUpdater, updateStatus } from './updater'
@@ -182,13 +183,6 @@ function createWindow(): BrowserWindow {
       win.webContents.send(IPC.appOpenProject, pendingOpenPath)
       pendingOpenPath = null
     }
-    // Recordings cut short by a crash or a forced quit are saved and reported once.
-    if (!recoveryChecked && !isRecording()) {
-      recoveryChecked = true
-      void recoverRecordings().then((paths) => {
-        if (paths.length > 0 && !win.isDestroyed()) win.webContents.send(IPC.recorderRecovered, paths)
-      })
-    }
   })
 
   if (isDev) {
@@ -199,7 +193,21 @@ function createWindow(): BrowserWindow {
   return win
 }
 
-let recoveryChecked = false
+/**
+ * Recordings and voiceover takes cut short by a crash or a forced quit are saved at the first start
+ * and reported once. The editor asks for them when it is ready to show them; a message sent on load
+ * could arrive before it listens.
+ */
+let recoveryReported = false
+
+function takeRecoveredRecordings(): Promise<string[]> {
+  if (recoveryReported || isRecording()) return Promise.resolve([])
+  recoveryReported = true
+  return Promise.all([recoverRecordings(), recoverVoiceovers()]).then(([recordings, voiceovers]) => [
+    ...recordings,
+    ...voiceovers
+  ])
+}
 
 function senderWindow(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): BrowserWindow | null {
   return BrowserWindow.fromWebContents(event.sender)
@@ -278,6 +286,8 @@ function registerIpc(): void {
   registerAssistantIpc()
   registerVoiceIpc()
   registerRecorderIpc()
+  ipcMain.handle(IPC.recorderRecovered, () => takeRecoveredRecordings())
+  registerVoiceoverIpc()
   registerGenerationIpc()
 
   ipcMain.handle(IPC.updatesGet, () => updateStatus())

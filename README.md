@@ -37,6 +37,7 @@ Kificut is a multi-track editor built on Electron and FFmpeg. The preview is dra
 - Microphone with a level meter and noise reduction, plus the computer's own sound on Windows
 - Countdown, pause and resume, a floating control bar, a tray icon and global shortcuts, so recording can be stopped from anywhere
 - The screen and the camera are separate MP4 files (H.264 and AAC) in sync with each other, saved as they record so a crash loses only the last couple of seconds
+- Voiceovers recorded over the timeline while it plays: a countdown with a lead-in, punch in between In and Out points, takes that land in sync on their own track as lossless 24-bit WAV
 
 **AI, on your terms**
 
@@ -93,6 +94,19 @@ Notes:
 - macOS asks once for permission to record the screen, the camera and the microphone. If you said no, turn Kificut on under System Settings > Privacy & Security, then open it again.
 - On Linux, recording works on X11 and on Wayland (the default on Ubuntu and Fedora). On Wayland your desktop's own dialog asks which screen or window to record when you start, so Kificut shows no list of screens, recording an area is not available, and Wayland decides where the control bar goes. The tray icon needs a desktop that shows tray icons (GNOME needs the AppIndicator extension, which Ubuntu includes); the top bar of the Kificut window always has Stop and Pause too.
 - Recording the computer's sound needs Windows; Electron cannot capture it on macOS or Linux yet.
+
+### Voiceovers
+
+To narrate over your edit, press **R**, click the microphone in the timeline toolbar, or open the **Voice** tab and choose **Record**. Kificut counts down over the viewer while the timeline plays the seconds before the playhead, so you can come in on cue, then keeps playing while you speak. The take grows on the timeline with its waveform as you record. Press **Space** or **R** to stop; the take is added where the playhead was when you started.
+
+- **Microphone**: pick one and check the level meter before you record. Loud parts should peak around -12 to -6 dB; the CLIP light means it is too loud.
+- **Record to**: takes go on a track named Voiceover, created for the first take, or on any audio track you choose, or each on a new track. Recording over a clip on the chosen track replaces that part, like a punch in; the takes you replaced stay in the media library. The microphone button on an audio track's header records on that track.
+- **Record from In to Out**: set In and Out points with **I** and **O**, and the take starts at the In point and stops exactly at the Out point.
+- **Hear the project**: the project plays while you record. Wear headphones, or turn this off so the microphone does not pick it up (or turn on **Remove echo from speakers**).
+- Noise reduction, echo removal and automatic volume can each be turned on or off. For more cleanup afterwards, right click the take and choose **Reduce Noise**.
+- **Timing**: Kificut makes up for the delay of your microphone and speakers, so a word said on cue lands on that cue. If your voice still lands after the picture, which can happen with Bluetooth headphones, move takes earlier here.
+
+Takes are saved as 24-bit WAV files at the project's sample rate in `Documents/Kificut/Recordings`, written while you record, so a take cut short by a crash is saved at the next start. **Escape** cancels the countdown, **Discard** throws a take away, and one undo removes the last take.
 
 ## Shapes and effects
 
@@ -160,7 +174,7 @@ None of these models ship with Kificut. Install the ones you want from **AI > Mo
 
 What each one does in Kificut:
 
-- **Voice tab**: type a script and add a voiceover at the playhead (Kokoro).
+- **Voice tab > From Text**: type a script and add a voiceover at the playhead (Kokoro). To record your own narration instead, see [Voiceovers](#voiceovers).
 - **My voices** in the Voice tab: record yourself for 10 to 20 seconds, use the selected clip where someone speaks, or pick a file, and Kificut reads any script in that voice. Nothing is trained or uploaded; the trimmed recording is kept in Kificut's settings folder until you delete the voice. It is slower than Kokoro, a minute or two for 30 seconds of speech, and English only (Chatterbox Turbo). Not available on Intel Macs yet.
 - **Generate Captions** and **Generate English Captions** in the clip menu: timed captions from speech, with the language detected automatically; the English version translates speech in other languages (Whisper).
 - **Reduce Noise** in the clip menu: writes a cleaned copy of the sound, with fans, air conditioning and hum removed, and switches the clip to it (RNNoise, through FFmpeg).
@@ -276,6 +290,7 @@ When you export, text layers are rendered to PNG in the renderer and the main pr
 | Zoom timeline                   | = and -, Shift+Z to fit, Ctrl+scroll at the mouse |
 | Duplicate a clip while dragging | Hold Alt (Option)                                 |
 | New recording                   | Ctrl+Shift+R (Cmd+Shift+R)                        |
+| Record a voiceover, stop it     | R, then Space or R                                |
 | Pause or stop a recording       | Ctrl+Shift+1, Ctrl+Shift+2, in any app            |
 
 The full list is under Help > Keyboard Shortcuts.

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Eye, EyeOff, Lock, LockOpen, Volume2, VolumeX } from 'lucide-react'
+import { Eye, EyeOff, Lock, LockOpen, Mic, Volume2, VolumeX } from 'lucide-react'
 import { snapToFrame } from '@shared/time'
 import type { Clip, MediaItem, Project, Track } from '@shared/types'
 import { nearestEdge, resolveTransitions, type ResolvedTransition } from '@shared/transitions'
@@ -66,6 +66,8 @@ import { ClipView, type ClipPart } from './ClipView'
 import { Ruler } from './Ruler'
 import { TimelineToolbar } from './TimelineToolbar'
 import { AudioMeter } from './AudioMeter'
+import { TakeGhost } from './TakeGhost'
+import { toggleVoiceover, useVoiceover } from '../../store/voiceover'
 
 const SNAP_PX = 9
 const DRAG_THRESHOLD = 3
@@ -138,6 +140,8 @@ function aiMenuItems(clip: Clip, count: number): MenuEntry[] {
 export function Timeline() {
   const project = useEditor((s) => s.project!)
   const zoom = useEditor((s) => s.zoom)
+  const takeActive = useVoiceover((s) => s.phase !== 'idle')
+  const takeTrack = useVoiceover((s) => s.trackId)
   const selection = useEditor((s) => s.selection)
   const tool = useEditor((s) => s.tool)
   const offline = useEditor((s) => s.offline)
@@ -654,6 +658,8 @@ export function Timeline() {
 
   /* Rendering */
 
+  const ghostLeft = Math.floor(view.left / 64) * 64 - 256
+  const ghostRight = Math.ceil((view.left + view.width) / 64) * 64 + 256
   const visibleLeft = view.left - 200
   const visibleRight = view.left + view.width + 200
   let y = RULER_HEIGHT
@@ -706,13 +712,22 @@ export function Timeline() {
                   'track-row',
                   `track-row--${track.kind}`,
                   firstAudio && 'is-first-audio',
-                  track.locked && 'is-locked'
+                  track.locked && 'is-locked',
+                  takeActive && takeTrack === track.id && 'is-recording'
                 )}
                 style={{ height }}
                 data-track-id={track.id}
               >
                 <TrackHeader track={track} />
                 <div className="track-lane" onPointerDown={onLanePointerDown}>
+                  {takeActive && takeTrack === track.id && (
+                    <TakeGhost
+                      zoom={zoom}
+                      height={height - 2}
+                      visibleLeft={ghostLeft}
+                      visibleRight={ghostRight}
+                    />
+                  )}
                   {drop && drop.trackId === track.id && drop.edge === undefined && (
                     <div
                       className="drop-ghost"
@@ -762,12 +777,32 @@ export function Timeline() {
               </div>
             ))}
 
-            <div
-              className={cx('track-drop-zone', drop && drop.trackId === null && 'is-active')}
-              style={{ top: y }}
-            >
-              {drop && drop.trackId === null ? 'Release to add a new track' : ''}
-            </div>
+            {takeActive && takeTrack === null ? (
+              <div
+                className="track-row track-row--audio is-recording take-row"
+                style={{ top: y, height: AUDIO_TRACK_HEIGHT }}
+              >
+                <div className="track-header track-header--audio">
+                  <span className="track-header__tag track-header__tag--audio" />
+                  <span className="track-header__name">New track</span>
+                </div>
+                <div className="track-lane">
+                  <TakeGhost
+                    zoom={zoom}
+                    height={AUDIO_TRACK_HEIGHT - 2}
+                    visibleLeft={ghostLeft}
+                    visibleRight={ghostRight}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div
+                className={cx('track-drop-zone', drop && drop.trackId === null && 'is-active')}
+                style={{ top: y }}
+              >
+                {drop && drop.trackId === null ? 'Release to add a new track' : ''}
+              </div>
+            )}
 
             <PlayheadLine zoom={zoom} />
             {hoverTime !== null && tool === 'razor' && (
@@ -851,6 +886,8 @@ function PlayheadHead({ zoom }: { zoom: number }) {
 function TrackHeader({ track }: { track: Track }) {
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(track.name)
+  const takeActive = useVoiceover((s) => s.phase !== 'idle')
+  const recordingHere = useVoiceover((s) => s.phase !== 'idle' && s.trackId === track.id)
 
   const finish = () => {
     setEditing(false)
@@ -864,6 +901,15 @@ function TrackHeader({ track }: { track: Track }) {
       onContextMenu={(e) =>
         openMenu(e, [
           { label: 'Rename Track', run: () => setEditing(true) },
+          ...(track.kind === 'audio'
+            ? [
+                {
+                  label: 'Record Voiceover Here',
+                  disabled: track.locked || takeActive,
+                  run: () => toggleVoiceover(track.id)
+                }
+              ]
+            : []),
           { separator: true },
           { label: 'Add Video Track', run: () => addTrack('video') },
           { label: 'Add Audio Track', run: () => addTrack('audio') },
@@ -909,14 +955,26 @@ function TrackHeader({ track }: { track: Track }) {
             {track.hidden ? <EyeOff size={13} /> : <Eye size={13} />}
           </IconButton>
         ) : (
-          <IconButton
-            size="sm"
-            tip={track.muted ? 'Unmute track' : 'Mute track'}
-            active={track.muted}
-            onClick={() => updateTrack(track.id, { muted: !track.muted })}
-          >
-            {track.muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
-          </IconButton>
+          <>
+            <IconButton
+              size="sm"
+              tip={recordingHere ? 'Stop recording|R' : 'Record voiceover on this track'}
+              active={recordingHere}
+              className="track-header__record"
+              disabled={track.locked || (takeActive && !recordingHere)}
+              onClick={() => toggleVoiceover(track.id)}
+            >
+              <Mic size={13} />
+            </IconButton>
+            <IconButton
+              size="sm"
+              tip={track.muted ? 'Unmute track' : 'Mute track'}
+              active={track.muted}
+              onClick={() => updateTrack(track.id, { muted: !track.muted })}
+            >
+              {track.muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+            </IconButton>
+          </>
         )}
         <IconButton
           size="sm"

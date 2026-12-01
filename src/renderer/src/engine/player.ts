@@ -89,6 +89,8 @@ class Player {
   private clockStart = 0
   private clockOrigin = 0
   private ownPlayhead = -1
+  /** Playing for a voiceover take: past the end of the timeline and without looping. */
+  private recording = false
   private textKeys = new Map<string, string>()
   private mediaIndex = new WeakMap<Project, Map<string, MediaItem>>()
   private transitionModels = new WeakMap<Project, TransitionModel>()
@@ -187,13 +189,21 @@ class Player {
     return [0, end]
   }
 
-  play(rate = 1): void {
+  /**
+   * Starts playback. For a voiceover take (`recording`) it plays from the playhead at normal speed,
+   * past the end of the timeline and without looping, until paused.
+   */
+  play(rate = 1, options: { recording?: boolean } = {}): void {
     const state = useEditor.getState()
     if (!state.project) return
-    const [start, end] = this.range(state)
+    this.recording = options.recording === true
     let t = state.playhead
-    if (rate > 0 && (t >= end - 1e-3 || (state.loop && t < start))) t = start
-    if (end <= 0) return
+    if (this.recording) rate = 1
+    else {
+      const [start, end] = this.range(state)
+      if (rate > 0 && (t >= end - 1e-3 || (state.loop && t < start))) t = start
+      if (end <= 0) return
+    }
 
     this.ensureAudio()
     void this.audio?.resume()
@@ -207,6 +217,7 @@ class Player {
   pause(): void {
     const state = useEditor.getState()
     this.rate = 1
+    this.recording = false
     if (!state.playing) return
     const fps = state.project?.settings.fps ?? 30
     const t = snapToFrame(state.playhead, fps)
@@ -217,6 +228,23 @@ class Player {
   toggle(): void {
     if (this.playing) this.pause()
     else this.play(1)
+  }
+
+  /** The performance.now() time at which the playhead reaches `time`, while playing. */
+  performanceTimeAt(time: number): number {
+    return this.clockStart + ((time - this.clockOrigin) / this.rate) * 1000
+  }
+
+  /** Seconds between the playback clock and the sound coming out of the speakers. */
+  outputLatency(): number {
+    return this.audio ? this.audio.baseLatency + (this.audio.outputLatency || 0) : 0
+  }
+
+  /** Silences the project's sound without changing any clip, for recording through speakers. */
+  setProgramMuted(muted: boolean): void {
+    if (!muted && !this.master) return
+    this.ensureAudio()
+    this.master!.gain.value = muted ? 0 : 1
   }
 
   /** J/K/L style shuttle. Pressing the same direction again doubles the speed. */
@@ -302,7 +330,7 @@ class Player {
     let t = state.playhead
     if (state.playing) {
       t = this.clockOrigin + ((performance.now() - this.clockStart) / 1000) * this.rate
-      const [start, end] = this.range(state)
+      const [start, end] = this.recording ? [0, Infinity] : this.range(state)
       if (this.rate > 0 && t >= end) {
         if (state.loop && end > start) {
           t = start

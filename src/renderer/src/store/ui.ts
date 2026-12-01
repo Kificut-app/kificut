@@ -57,6 +57,19 @@ export interface BackgroundTask {
   status: string
 }
 
+export type MediaTab = 'media' | 'text' | 'elements' | 'transitions' | 'sounds' | 'voice' | 'generate'
+export type VoiceMode = 'record' | 'text'
+
+const VOICE_MODE_KEY = 'kificut.voiceMode'
+
+function savedVoiceMode(): VoiceMode {
+  try {
+    return localStorage.getItem(VOICE_MODE_KEY) === 'text' ? 'text' : 'record'
+  } catch {
+    return 'record'
+  }
+}
+
 interface UiState {
   toasts: Toast[]
   menu: ContextMenuState | null
@@ -65,6 +78,9 @@ interface UiState {
   ai: AiState
   aiTab: 'models' | 'assistant' | 'generation'
   rightTab: 'inspector' | 'assistant'
+  /** The open tab of the panel on the left, and whether its Voice tab records or reads a script. */
+  mediaTab: MediaTab
+  voiceMode: VoiceMode
   tasks: BackgroundTask[]
 }
 
@@ -76,8 +92,19 @@ export const useUi = create<UiState>(() => ({
   ai: { status: null, activity: null },
   aiTab: 'models',
   rightTab: 'inspector',
+  mediaTab: 'media',
+  voiceMode: savedVoiceMode(),
   tasks: []
 }))
+
+export function setVoiceMode(mode: VoiceMode): void {
+  useUi.setState({ voiceMode: mode })
+  try {
+    localStorage.setItem(VOICE_MODE_KEY, mode)
+  } catch {
+    // Remembering the mode is a convenience only.
+  }
+}
 
 let nextTask = 1
 

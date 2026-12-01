@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Voiceover recording: press R, click the microphone in the timeline toolbar or on an audio track, or use Voice > Record. The timeline plays while you speak, after a countdown with a lead-in, and the take lands in sync on a Voiceover track (or a track you choose) as a 24-bit WAV. Record from In to Out to replace a part exactly, with a level meter, clip light, noise reduction, echo removal and a timing setting for Bluetooth headphones. Takes are saved while recording, so a crash keeps them
+
+### Fixed
+
+- After a crash, Kificut sometimes saved an interrupted recording without saying so
+
 ## [0.6.0]
 
 Transitions and sound effects, and dropdowns that stay open.

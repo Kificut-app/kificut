@@ -17,6 +17,8 @@ import { player } from '../../engine/player'
 import { clipLayer, visibleClipsAt } from '../../engine/layers'
 import { projectDuration } from '../../lib/timeline'
 import { IconButton, Select, cx } from '../ui/controls'
+import { useVoiceover } from '../../store/voiceover'
+import { formatClock } from '@shared/recording'
 
 export function Viewer() {
   const width = useEditor((s) => s.project!.settings.width)
@@ -67,6 +69,7 @@ export function Viewer() {
             </div>
           )}
           {box.w > 0 && <ViewerOverlay scale={box.w / width} />}
+          <VoiceoverOverlay />
         </div>
         {error && (
           <div className="viewer__error">
@@ -77,6 +80,27 @@ export function Viewer() {
       </div>
       <Transport />
     </section>
+  )
+}
+
+/** The voiceover countdown over the picture, then a recording badge with the time. */
+function VoiceoverOverlay() {
+  const phase = useVoiceover((s) => s.phase)
+  const countdown = useVoiceover((s) => s.countdown)
+  const elapsed = useVoiceover((s) => s.elapsed)
+  if (phase === 'countdown' && countdown > 0) {
+    return (
+      <div className="vo-countdown" aria-live="assertive">
+        <span key={countdown}>{countdown}</span>
+      </div>
+    )
+  }
+  if (phase !== 'recording' && phase !== 'saving') return null
+  return (
+    <div className={cx('vo-badge', phase === 'saving' && 'is-saving')}>
+      <span className="vo-badge__dot" />
+      {phase === 'saving' ? 'Saving' : `Recording ${formatClock(elapsed)}`}
+    </div>
   )
 }
 

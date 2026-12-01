@@ -27,6 +27,7 @@ import {
   zoomToFit
 } from '../store/actions'
 import { removeSelectedTransition } from '../store/transitions'
+import { isVoiceoverActive, toggleVoiceover } from '../store/voiceover'
 import { useUi } from '../store/ui'
 import { player } from '../engine/player'
 import { hasMod, isEditableTarget, isMac } from '../lib/platform'
@@ -46,6 +47,15 @@ export function useShortcuts(): void {
       const letter = e.code.startsWith('Key') ? e.code.slice(3).toLowerCase() : e.key.toLowerCase()
       const fps = useEditor.getState().project!.settings.fps
       let handled = true
+
+      if (!mod && isVoiceoverActive()) {
+        // While a voiceover take runs, these keys stop it (or cancel the countdown) and the other
+        // single key shortcuts, which would move the playhead or edit, wait.
+        if (e.key === ' ' || e.key === 'Escape' || letter === 'r' || letter === 'k') toggleVoiceover()
+        e.preventDefault()
+        e.stopPropagation()
+        return
+      }
 
       if (mod) {
         if (letter === 'z') {
@@ -110,6 +120,10 @@ export function useShortcuts(): void {
                 break
               case 'v':
                 useEditor.setState({ tool: 'select' })
+                break
+              case 'r':
+                if (e.shiftKey || e.altKey) handled = false
+                else toggleVoiceover()
                 break
               case 'c':
               case 'b':
@@ -209,6 +223,9 @@ export function useMenuCommands(): void {
       }
       if (!hasProject) return
       switch (command) {
+        case 'record-voiceover':
+          if (!useEditor.getState().dialog) toggleVoiceover()
+          break
         case 'save':
           void saveProject()
           break
@@ -273,7 +290,8 @@ export function useMenuCommands(): void {
           useEditor.setState((s) => ({ snapping: !s.snapping }))
           break
         case 'play-pause':
-          player.toggle()
+          if (isVoiceoverActive()) toggleVoiceover()
+          else player.toggle()
           break
         case 'go-start':
           goToStart()

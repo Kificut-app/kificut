@@ -30,7 +30,7 @@ import {
   relinkMedia,
   removeMedia
 } from '../../store/actions'
-import { openMenu } from '../../store/ui'
+import { openMenu, useUi, type MediaTab } from '../../store/ui'
 import { SOLID_PRESETS, TEXT_PRESETS, defaultTextStyle } from '../../lib/factory'
 import { usePoster } from '../../lib/media'
 import { droppedPaths, endDrag, hasFiles, startDrag } from '../../lib/drag'
@@ -43,12 +43,10 @@ import { FootageSearch } from './FootageSearch'
 import { TransitionsPanel } from './TransitionsPanel'
 import { SoundsPanel } from './SoundsPanel'
 
-type Tab = 'media' | 'text' | 'elements' | 'transitions' | 'sounds' | 'voice' | 'generate'
-
 const NO_MEDIA: MediaItem[] = []
 
 /* Seven tabs do not fit as words, so each is an icon and the open one also shows its name. */
-const TABS: Array<[Tab, string, LucideIcon]> = [
+const TABS: Array<[MediaTab, string, LucideIcon]> = [
   ['media', 'Media', Clapperboard],
   ['text', 'Text', Type],
   ['elements', 'Elements', Palette],
@@ -59,7 +57,8 @@ const TABS: Array<[Tab, string, LucideIcon]> = [
 ]
 
 export function MediaPanel() {
-  const [tab, setTab] = useState<Tab>('media')
+  const tab = useUi((s) => s.mediaTab)
+  const setTab = (mediaTab: MediaTab) => useUi.setState({ mediaTab })
   return (
     <section className="panel media-panel">
       <div className="panel__tabs media-panel__tabs" role="tablist">

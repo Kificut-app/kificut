@@ -194,6 +194,8 @@ const SHORTCUTS: Array<{ group: string; items: Array<[string, string]> }> = [
     group: 'Recording',
     items: [
       ['New recording', `${modKey}${shiftKey}R`],
+      ['Record a voiceover at the playhead', 'R'],
+      ['Stop the voiceover', 'Space  or  R'],
       ['Pause / resume, anywhere while recording', shortcutLabel(RECORDING_SHORTCUTS.pause, isMac)],
       ['Stop and save, anywhere while recording', shortcutLabel(RECORDING_SHORTCUTS.stop, isMac)]
     ]

@@ -34,7 +34,8 @@ export function startRecordingSync(): void {
     )
   })
   window.kificut.recorder.onError((message) => toast({ kind: 'error', title: 'Could not record', message }))
-  window.kificut.recorder.onRecovered((paths) =>
+  void window.kificut.recorder.recovered().then((paths) => {
+    if (paths.length === 0) return
     toast({
       kind: 'info',
       title:
@@ -44,7 +45,7 @@ export function startRecordingSync(): void {
       message: 'Kificut closed while recording. What was recorded is in Documents/Kificut/Recordings.',
       action: { label: 'Show in Folder', run: () => void window.kificut.recorder.reveal(paths[0]) }
     })
-  )
+  })
 }
 
 const ROLE_ORDER: FileRole[] = ['screen', 'camera', 'system-audio']

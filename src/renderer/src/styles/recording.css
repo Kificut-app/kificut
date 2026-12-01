@@ -419,3 +419,336 @@
     opacity: 0.35;
   }
 }
+
+/* Voiceover: Voice tab > Record */
+
+.voice-panel__modes {
+  padding: 12px 12px 0;
+}
+
+.voice-panel__modes .segmented {
+  display: flex;
+}
+
+.voice-panel__modes .segmented__item {
+  flex: 1;
+}
+
+.vo-meter {
+  position: relative;
+  margin-top: 8px;
+  padding-right: 38px;
+}
+
+.vo-meter__track {
+  position: relative;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--bg-input);
+}
+
+/* The gradient is fixed to the track, so a level shows the colour of where it is on the scale. */
+.vo-meter__fill {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to right, #3ecf8e 0 75%, #f5c451 75% 90%, #ff5f57 90% 100%);
+  clip-path: inset(0 100% 0 0);
+}
+
+.vo-meter__hold {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: rgba(255, 255, 255, 0.75);
+  opacity: 0;
+}
+
+.vo-meter__clip {
+  position: absolute;
+  top: -2px;
+  right: 0;
+  width: 32px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--bg-input);
+  color: var(--text-faint);
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 12px;
+  letter-spacing: 0.06em;
+  text-align: center;
+}
+
+.vo-meter__clip.is-on {
+  background: #e5484d;
+  color: #fff;
+}
+
+.vo-meter__scale {
+  position: relative;
+  height: 14px;
+  color: var(--text-faint);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vo-meter__scale span {
+  position: absolute;
+  top: 3px;
+  transform: translateX(-50%);
+}
+
+.vo-meter__scale span:last-child {
+  transform: translateX(-100%);
+}
+
+.vo-meter.is-off .vo-meter__track {
+  opacity: 0.4;
+}
+
+.vo__hint,
+.vo__error {
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.vo__hint {
+  color: var(--text-dim);
+}
+
+.vo__error {
+  color: var(--danger);
+}
+
+.vo__take {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  margin-top: 14px;
+}
+
+.vo__record {
+  flex: 1;
+}
+
+.vo__record.btn--primary,
+.vo__stop.btn--primary {
+  background: #e5484d;
+  border-color: #e5484d;
+}
+
+.vo__record.btn--primary:hover:not(:disabled),
+.vo__stop.btn--primary:hover:not(:disabled) {
+  background: #ef5b60;
+}
+
+.vo__status {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 7px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vo__status.is-live {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.vo__status small {
+  flex-basis: 100%;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.vo__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ef3b3b;
+  animation: rec-chip-pulse 1.6s ease-in-out infinite;
+}
+
+.vo__heading {
+  margin: 20px 0 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.vo-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 32px;
+  padding: 3px 0;
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.vo-row > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vo-row small {
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.vo-row > .select {
+  width: 118px;
+  flex: none;
+}
+
+.vo-row > .switch {
+  flex: none;
+}
+
+.vo__note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 16px;
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.vo__note > svg {
+  flex: none;
+}
+
+.vo__note > span {
+  flex: 1;
+}
+
+/* Voiceover over the viewer */
+
+.vo-countdown {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.vo-countdown span {
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 96px;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  border-radius: 50%;
+  background: rgba(10, 10, 12, 0.55);
+  color: #fff;
+  font-size: 46px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  animation: vo-count 1s ease-out;
+}
+
+.vo-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 12px;
+  background: rgba(10, 10, 12, 0.7);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.vo-badge__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ef3b3b;
+  animation: rec-chip-pulse 1.6s ease-in-out infinite;
+}
+
+.vo-badge.is-saving .vo-badge__dot {
+  background: var(--text-dim);
+  animation: none;
+}
+
+@keyframes vo-count {
+  from {
+    transform: scale(1.25);
+    opacity: 0.4;
+  }
+}
+
+/* Voiceover on the timeline */
+
+.timeline-toolbar__record.is-active,
+.track-header__record.is-active {
+  color: #ff6b6b;
+  background: color-mix(in srgb, #e5484d 18%, transparent);
+}
+
+.timeline-toolbar__record.is-live {
+  animation: rec-chip-pulse 1.6s ease-in-out infinite;
+}
+
+.track-row.is-recording .track-header__tag {
+  background: #e5484d;
+  opacity: 1;
+}
+
+.take-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+
+.take-ghost {
+  position: absolute;
+  top: 1px;
+  z-index: 3;
+  overflow: hidden;
+  border-left: 2px solid #e5484d;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: color-mix(in srgb, #e5484d 26%, transparent);
+  pointer-events: none;
+}
+
+.take-ghost canvas {
+  position: absolute;
+  top: 0;
+  display: block;
+}
+
+.take-ghost__label {
+  position: absolute;
+  top: 3px;
+  left: 6px;
+  color: #ffd6d4;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.vo .vo__timing {
+  margin-top: 4px;
+}

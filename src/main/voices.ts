@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, systemPreferences } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -21,6 +21,7 @@ import { ffmpegPath, run } from './ffmpeg'
 import { decodeAudio, generatedPath } from './media'
 import { isModelInstalled } from './models'
 import { cancelVoiceEngine, speakChunks, stopVoiceEngine, voiceSupport } from './voice-engine'
+import { allowMicrophone } from './voiceover'
 
 /*
  * The user's own voices: a trimmed reference recording and a small JSON file per voice in
@@ -244,13 +245,6 @@ export async function speakInVoice(
     await rm(raw, { force: true })
   }
   return { path: target, duration: samples.length / sampleRate / speed }
-}
-
-/** On macOS the system asks once for permission to use the microphone. */
-async function allowMicrophone(): Promise<boolean> {
-  if (process.platform !== 'darwin') return true
-  if (systemPreferences.getMediaAccessStatus('microphone') === 'granted') return true
-  return systemPreferences.askForMediaAccess('microphone')
 }
 
 export function registerVoiceIpc(): void {

@@ -104,6 +104,7 @@ export function buildMenu(isDev: boolean): void {
       item('Add Text', 'add-text', 'T'),
       { type: 'separator' },
       item('Play / Pause', 'play-pause', 'Space'),
+      item('Record Voiceover', 'record-voiceover', 'R'),
       item('Go to Start', 'go-start', 'Home'),
       item('Go to End', 'go-end', 'End'),
       { type: 'separator' },

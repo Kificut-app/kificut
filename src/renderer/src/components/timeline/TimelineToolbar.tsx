@@ -2,9 +2,11 @@ import {
   Bookmark,
   Magnet,
   Maximize2,
+  Mic,
   MousePointer2,
   Plus,
   Scissors,
+  Square,
   SquareSplitHorizontal,
   Trash2,
   ZoomIn,
@@ -21,9 +23,10 @@ import {
   zoomToFit
 } from '../../store/actions'
 import { openMenu } from '../../store/ui'
+import { toggleVoiceover, useVoiceover } from '../../store/voiceover'
 import { MAX_ZOOM, MIN_ZOOM } from '../../lib/timeline-view'
 import { deleteKey, shiftKey } from '../../lib/platform'
-import { Button, IconButton, Segmented } from '../ui/controls'
+import { Button, IconButton, Segmented, cx } from '../ui/controls'
 
 const SLIDER_STEPS = 1000
 
@@ -89,6 +92,8 @@ export function TimelineToolbar() {
         >
           Track
         </Button>
+        <span className="toolbar-divider" />
+        <VoiceoverButton />
       </div>
 
       <div className="timeline-toolbar__group">
@@ -116,5 +121,24 @@ export function TimelineToolbar() {
         </IconButton>
       </div>
     </div>
+  )
+}
+
+/** Records a voiceover at the playhead, or stops the one being recorded. */
+function VoiceoverButton() {
+  const phase = useVoiceover((s) => s.phase)
+  const active = phase !== 'idle'
+  return (
+    <IconButton
+      tip={
+        phase === 'recording' ? 'Stop recording|R' : active ? 'Cancel the voiceover|R' : 'Record voiceover|R'
+      }
+      active={active}
+      className={cx('timeline-toolbar__record', phase === 'recording' && 'is-live')}
+      disabled={phase === 'saving'}
+      onClick={() => toggleVoiceover()}
+    >
+      {phase === 'recording' ? <Square size={13} fill="currentColor" /> : <Mic size={16} />}
+    </IconButton>
   )
 }
